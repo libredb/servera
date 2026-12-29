@@ -131,7 +131,7 @@ func (f *lossFixture) answer(kind string, payload json.RawMessage) (any, error) 
 	case req.Env["SEGMENTS"] != "":
 		return protocol.ExecCaptureResult{Stdout: f.log}, nil
 	}
-	return protocol.ExecCaptureResult{Stdout: "2026-12-22T13:01:59.5Z\n"}, nil
+	return protocol.ExecCaptureResult{Stdout: censusDay + "T13:01:59.5Z\n"}, nil
 }
 
 func newLossFixture(t *testing.T) *lossFixture {
@@ -373,7 +373,7 @@ func TestCensusStoresWhatChanged(t *testing.T) {
 
 func TestALossIsToldOnce(t *testing.T) {
 	f := newLossFixture(t)
-	f.log = "files\t0/1000150\t2026-12-22 13:01:59.216551\t5/" + fmt.Sprint(round(0, shop[0]).DBs[0].Tables[0].OID) + "\nend\n"
+	f.log = "files\t0/1000150\t" + censusDay + " 13:01:59.216551\t5/" + fmt.Sprint(round(0, shop[0]).DBs[0].Tables[0].OID) + "\nend\n"
 	m := f.see(t, 0, shop, shop, shop[1:])
 	if len(f.all(t)) != 0 || len(f.rows(t)) != 0 {
 		t.Fatal("one round is not enough")
@@ -385,7 +385,7 @@ func TestALossIsToldOnce(t *testing.T) {
 	}
 	l := all[0]
 	if l.Title != "The table users disappeared from postgres" || l.Detail != "About 14,300 rows." || l.State != lossOpen || l.Quiet || !l.Exact || l.targetLSN != "0/1000150" ||
-		!l.HappenedAt.Equal(time.Date(2026, 12, 22, 13, 1, 59, 216551000, time.UTC)) {
+		!l.HappenedAt.Equal(censusStart.Add(time.Minute+59*time.Second+216551*time.Microsecond)) {
 		t.Errorf("%+v", l)
 	}
 	rows := f.rows(t)
@@ -397,7 +397,7 @@ func TestALossIsToldOnce(t *testing.T) {
 		t.Errorf("%d lines in the activity", n)
 	}
 	// Another one a few minutes later is another loss, with its own moment: its rows were written until then.
-	f.log = "files\t0/1000900\t2026-12-22 13:03:59.5\t5/" + fmt.Sprint(round(0, shop[1]).DBs[0].Tables[0].OID) + "\nend\n"
+	f.log = "files\t0/1000900\t" + censusDay + " 13:03:59.5\t5/" + fmt.Sprint(round(0, shop[1]).DBs[0].Tables[0].OID) + "\nend\n"
 	f.see(t, m, shop[2:], shop[2:])
 	if all = f.all(t); len(all) != 2 || all[0].Title != "The table orders disappeared from postgres" || all[0].targetLSN != "0/1000900" || all[1].targetLSN != "0/1000150" || len(all[1].lost) != 1 || len(f.rows(t)) != 2 {
 		t.Fatalf("the second one: %+v", all)
@@ -410,7 +410,7 @@ func TestLossesBySecond(t *testing.T) {
 	f := newLossFixture(t)
 	file := func(table string) string { return "5/" + fmt.Sprint(round(0, table).DBs[0].Tables[0].OID) }
 	went := func(second int, table string) string {
-		return fmt.Sprintf("files\t0/%X\t2026-12-22 13:01:%02d\t%s\n", 0x1000000+second*256, second, file(table))
+		return fmt.Sprintf("files\t0/%X\t%s 13:01:%02d\t%s\n", 0x1000000+second*256, censusDay, second, file(table))
 	}
 	f.log = went(5, shop[0]) + went(7, shop[1]) + went(40, shop[2]) + "end\n"
 	f.see(t, 0, shop, shop, shop[3:], shop[3:])
@@ -445,7 +445,7 @@ func TestLossWhileADeployRuns(t *testing.T) {
 	}
 	f.exec(t, `INSERT INTO deployments (id, service_id, environment_id, status, trigger, config, source, created_at) VALUES (gen_random_uuid(), $1, $2, 'building', 'push', '{}', '{}', $3)`, other.ID, f.env.ID, censusStart)
 	went := func(clock, table string) string {
-		return "files\t0/1000150\t2026-12-22 " + clock + "\t5/" + fmt.Sprint(round(0, table).DBs[0].Tables[0].OID) + "\nend\n"
+		return "files\t0/1000150\t" + censusDay + " " + clock + "\t5/" + fmt.Sprint(round(0, table).DBs[0].Tables[0].OID) + "\nend\n"
 	}
 	f.log = went("13:01:30", shop[0])
 	m := f.see(t, 0, shop, shop, shop[1:], shop[1:])
@@ -836,7 +836,7 @@ func TestLossAPI(t *testing.T) {
 	f.exec(t, `UPDATE deployments SET status='active', node_id=$2, live_at=now() WHERE service_id=$1`, cp, f.deployment.NodeID)
 	eventually(t, "the copy to be ready", func() bool {
 		_, got, _ := call("viewer", "GET", path)
-		return got.Copy.State == "ready" && got.Copy.UpTo != nil && got.Copy.UpTo.Equal(time.Date(2026, 12, 22, 13, 1, 59, 500_000_000, time.UTC))
+		return got.Copy.State == "ready" && got.Copy.UpTo != nil && got.Copy.UpTo.Equal(censusStart.Add(time.Minute+59*time.Second+500*time.Millisecond))
 	})
 	if rows := f.rows(t); len(rows) != 1 || rows[0].Action.Label != "Open the Copy" || rows[0].Action.ServiceID == nil || *rows[0].Action.ServiceID != cp {
 		t.Errorf("when it is ready: %+v", rows)

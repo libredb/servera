@@ -8,10 +8,15 @@ import (
 	"time"
 )
 
+// censusStart is yesterday at 13:00: a loss can only be undone for some days, so a day written here would
+// be too long ago one day.
+var censusStart = time.Now().UTC().Truncate(24 * time.Hour).Add(-11 * time.Hour)
+
+// censusDay is that day as the databases write it.
+var censusDay = censusStart.Format(time.DateOnly)
+
 // round builds what one census saw, a minute after the other. A table is "name rows"; a leading #n sets
 // its number, otherwise its name does, so the same name is the same table in every round.
-var censusStart = time.Date(2026, 12, 22, 13, 0, 0, 0, time.UTC)
-
 func round(minute int, tables ...string) tableCensus {
 	c := tableCensus{At: censusStart.Add(time.Duration(minute) * time.Minute), Cluster: "c1", LSN: "0/1000000", Segment: "000000010000000000000001"}
 	db := censusDB{OID: 5, Name: "app"}
