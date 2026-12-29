@@ -15,6 +15,13 @@ How to write an entry:
   series: what does not have to hold it back goes in a bullet that begins with "Nothing to do".
 - At release time, rename **Unreleased** to the version and date: `## v0.2.0 (2027-01-15)`.
 
+## Unreleased
+
+### Fixed
+
+- **Charts asked for from a time in the future.** `since` in the future made the requests for metrics and observability
+  fail without an answer. They now say what is wrong. Thanks to @batuhanozkose.
+
 ## v0.1.0-rc.60 (2026-12-29)
 
 ### Security
