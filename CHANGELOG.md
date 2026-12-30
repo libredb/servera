@@ -23,6 +23,7 @@ How to write an entry:
   fail without an answer. They now say what is wrong. Thanks to @batuhanozkose.
 - **The log of a service that is being moved.** It closed while the data was still being copied, so an open page of the
   deployment did not show what came after.
+- **The end of a range in Logs.** Typing a time that begins with 0, such as 09:30, moved the end to the day before.
 
 ## v0.1.0-rc.60 (2026-12-29)
 

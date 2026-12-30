@@ -93,7 +93,8 @@ function CustomSpan({ span, onDone }: { span: Span; onDone: (s: Span) => void })
   const [first, setFirst] = useState(true)
 
   // A span that ends at midnight ends with the day before.
-  const last = dayOf(new Date(until.getTime() - 1))
+  // Kept by itself: read back from the time, the "0" that begins "09:30" would make it the day before.
+  const [last, setLast] = useState(() => dayOf(new Date(until.getTime() - 1)))
   const start = dayOf(from)
   const cells = [
     ...Array<null>((month.getDay() + 6) % 7).fill(null),
@@ -106,6 +107,7 @@ function CustomSpan({ span, onDone }: { span: Span; onDone: (s: Span) => void })
       setFrom(day)
       setFirst(false)
     } else setFirst(true)
+    setLast(day)
     setUntil(end > now ? now : end)
   }
   const valid = from < until
