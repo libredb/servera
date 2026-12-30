@@ -42,7 +42,7 @@ yours or somebody else's, adds a page to Servera and does only what you let it: 
 [AI agents](docs/guides/agents.md) · [Changelog](CHANGELOG.md) ·
 [Discussions](https://github.com/servera-build/servera/discussions)
 
-Servera is young, a public preview that runs real projects. Read the changelog before you upgrade, and
+What you build on 1.0 [keeps working](docs/guides/what-stays-the-same.md) through every 1.x. Servera is still young:
 keep [a copy of your backups elsewhere](docs/guides/backups.md#copies-elsewhere).
 
 ## The code

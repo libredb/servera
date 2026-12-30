@@ -14,7 +14,7 @@ you informed, and credit you in the advisory unless you prefer not to be named.
 
 ## Supported versions
 
-Security fixes go into the latest release. Until 1.0, upgrading to the latest release
+Security fixes go into the latest release: upgrading to it
 ([Upgrading](docs/guides/upgrading.md)) is how fixes are applied.
 
 ## Scope

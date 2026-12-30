@@ -828,7 +828,7 @@
     ring(unit[to], 'live');
     aim.go(to === 'b' ? 1 : 0);
     tell();
-    say(tr('37|seconds.'), tr('The median of 189 takeovers in a [plug:72-hour test]. No confirmed write was lost. Beta: you turn it on.'));
+    say(tr('37|seconds.'), tr('The median of 189 takeovers in a [plug:72-hour test]. No confirmed write was lost. You turn it on.'));
     done('plug');
     if (!on[shop.pane]) { await t(3000); return again(t); }
     await finale(t);

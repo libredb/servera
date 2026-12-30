@@ -133,7 +133,7 @@ failed, in a notification or on its commit, before it starts over: upgrade when 
 
 Running the installer again (`install.sh --version …`) does the same.
 
-**From the 0.1.0 release candidates**, run the installer again instead of `upgrade.sh`: their
+**From v0.1.0-rc.1, rc.2 or rc.3**, run the installer again instead of `upgrade.sh`: their
 upgrade script cannot take over the new stack definition.
 
 ## Upgrade the other servers

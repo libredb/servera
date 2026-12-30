@@ -1,8 +1,8 @@
 # What stays the same
 
 From 1.0 on, what you build on Servera keeps working when Servera is upgraded within 1.x. This page says
-what that covers ([ADR 0131](../adr/0131-what-stays-the-same.md)). The release candidates before 1.0 do not
-promise it yet.
+what that covers ([ADR 0131](../adr/0131-what-stays-the-same.md)). The release candidates before 1.0 did not
+promise it.
 
 ## What is covered
 

@@ -8,7 +8,7 @@ Development is **local-first**: everything up to M11 is built and tested on a de
 machine (Docker + an Ubuntu VM that mirrors production). The production server is bought
 only when we are ready to migrate real projects (M12).
 
-**Now: public preview.** What each release brought is in the [changelog](../CHANGELOG.md).
+**Now: 1.0.** What each release brought is in the [changelog](../CHANGELOG.md).
 
 Status: ✅ done · 🚧 in progress · ○ planned. A line without a mark is part of a milestone's first plan and is
 built, except in M12 and M13, which are still to do. A milestone with something open in it is in progress.
@@ -49,7 +49,7 @@ A milestone is done only when all of these hold:
 
 Servera is an open-source alternative to Railway for anyone who runs their own servers. 1.0 is
 the release people can bet a business on: what it does, it does reliably, and upgrading never
-loses data. The release candidates move toward it on three tracks; 1.0 ships when every ○ below is ✅.
+loses data. The release candidates moved toward it on three tracks.
 
 **Reliability**
 - ✅ Upgrades from the previous release tested on every release (`scripts/upgrade-path-test.sh`);
@@ -76,7 +76,7 @@ loses data. The release candidates move toward it on three tracks; 1.0 ships whe
   push and commit statuses ([guide](guides/git-servers.md), [ADR 0044](adr/0044-gitlab-gitea-forgejo.md))
 - ✅ Merge request previews and Wait for CI on GitLab, Gitea and Forgejo
   ([ADR 0045](adr/0045-previews-and-ci-on-every-git-host.md))
-- ✅ 25 or more templates: 79 today, 40 of them from contributors, and more open for them
+- ✅ 25 or more templates: 94 today, many of them from contributors, and more open for them
   ([templates/README.md](../templates/README.md))
 - ✅ Sign-in through an identity provider (OIDC) and GitHub for teams ([guide](guides/sign-in.md),
   [ADR 0065](adr/0065-sign-in-with-an-identity-provider.md)); ✅ SAML, SCIM, group mapping
@@ -96,12 +96,13 @@ loses data. The release candidates move toward it on three tracks; 1.0 ships whe
   to ([#253](https://github.com/servera-build/servera/issues/253)); their API (`/api/ext/v1`) stays outside the promise below
   until more than one extension has used it
 - ✅ GitHub Discussions for questions ([Discussions](https://github.com/servera-build/servera/discussions))
-- ✅ A regular release cadence: a release candidate every week until 1.0, then a minor release
+- ✅ A regular release cadence: release candidates until 1.0, then a minor release
   every month ([CONTRIBUTING.md](../CONTRIBUTING.md#releases))
 
 An external security review was on this list until 2026-12-25. People from outside have read the code and
 reported what they found, and those findings are fixed; a paid review stays welcome, and 1.0 does not wait for one.
-What it waits for instead: a week on one release candidate, with fixes only and no serious finding.
+The plan was a week on one release candidate instead. The last one, v0.1.0-rc.60 of 29 December, brought security
+fixes, and 1.0 follows it after four days.
 
 From 1.0 on, the API (`/api/v1`), the CLI's commands and flags, `servera.json` and `servera.ts`, and `x-servera`
 in Compose files change only in ways that keep working, and anything to remove is deprecated for a release
@@ -463,4 +464,4 @@ replicas) or back within minutes (without), and Postgres with a replica fails ov
 - ✅ README for the public: what it is, screenshots, install, upgrade, links
 - ✅ Responsible disclosure process ([SECURITY.md](../SECURITY.md)); ✅ internal security review
   ([ADR 0072](adr/0072-internal-security-review.md)); an external review is welcome at any time and not held to 1.0
-- 🚧 Launch: public preview with release candidates; the first final release follows M12
+- ✅ Launch: a public preview with release candidates since 2026-12-09, and v1.0.0

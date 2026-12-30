@@ -275,7 +275,7 @@ def footer(tongue: Tongue = EN, page: str | None = None) -> str:
             f'<li><a href="{t.at(page)}" hreflang="{t.lang}" lang="{t.lang}" dir="{t.way}"' + ' aria-current="true"' * (t is tongue) + f">{t.name}</a></li>"
             for t in speaking(page)) + "</ul></details>")
     return f"""<footer><div class="wrap">
-  <span>{tongue("Open source, Apache 2.0. Public preview, {release}").replace("{release}", release)}</span>
+  <span>{tongue("Open source, Apache 2.0. {release}").replace("{release}", release)}</span>
   <div class="fl"><a href="{tongue.at("templates/")}">{tongue("Templates")}</a><a href="{DOCS}">{tongue("Docs")}</a><a href="{GITHUB_URL}">GitHub</a><a href="{tongue.at("support")}">{tongue("Support")}</a><a href="{tongue.at("privacy")}">{tongue("Privacy")}</a>{others}</div>
 </div></footer>"""
 
@@ -645,7 +645,7 @@ write("index.md", f"""# Servera
 {DESCRIPTION}
 
 - License: Apache 2.0, without a paid tier. Source: {GITHUB_URL}
-- A public preview. Current release: {VERSION}
+- Current release: {VERSION}
 - Install on a server (Ubuntu 24.04 or 26.04, 2 GB of memory, ports 80 and 443): `{INSTALL}`
 - Without a server: Servera for Mac turns the Mac itself into one, and publishes its apps through a free Cloudflare account ({DOCS}/guides/your-own-computer). Download: {MAC}
 - For iPhone and iPad: Servera on the App Store ({STORE}). It shows the same projects as the dashboard and notifies you when something breaks ({DOCS}/guides/phones)
