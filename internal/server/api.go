@@ -2286,7 +2286,8 @@ func (s *Server) deploymentLogs(w http.ResponseWriter, r *http.Request) {
 		raw, _ := json.Marshal(cur)
 		fmt.Fprintf(w, "event: deployment\ndata: %s\n\n", raw)
 		fl.Flush()
-		final := cur.Status != StatusWaiting && !slices.Contains(inProgressStatuses(), cur.Status)
+		// Waiting for its checks or copying its data, it has yet to say the most.
+		final := cur.Status != StatusWaiting && cur.Status != StatusMoving && !slices.Contains(inProgressStatuses(), cur.Status)
 		if final && len(lines) == 0 {
 			fmt.Fprint(w, "event: end\ndata: {}\n\n")
 			fl.Flush()

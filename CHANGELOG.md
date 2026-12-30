@@ -21,6 +21,8 @@ How to write an entry:
 
 - **Charts asked for from a time in the future.** `since` in the future made the requests for metrics and observability
   fail without an answer. They now say what is wrong. Thanks to @batuhanozkose.
+- **The log of a service that is being moved.** It closed while the data was still being copied, so an open page of the
+  deployment did not show what came after.
 
 ## v0.1.0-rc.60 (2026-12-29)
 
