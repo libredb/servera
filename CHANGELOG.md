@@ -23,7 +23,7 @@ The first final release. Servera runs apps, databases, buckets, functions and cr
 keeps a way back for the day something goes wrong: a version whose pages fail does not go live, what you delete is kept
 for seven days, a database goes back to any second of the past week, and an agent has to ask you.
 
-1.0 brings no new feature. It is v0.1.0-rc.60 with the two fixes below, and a promise.
+1.0 brings no new feature. It is v0.1.0-rc.60 with the three fixes below, and a promise.
 
 Thank you to everyone who built it with us: @merttopuz, @omersrnone, @fmkoc, @batuhanozkose, @Yuj100, @hasaneks,
 @AtharvVhanalkar, @shivakumar777-web, @flaviomartil, @kanalia7355, @ProstoAndriuha, @EminCimen, @Furox-Art, @ValenscoA
