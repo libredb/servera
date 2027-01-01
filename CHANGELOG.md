@@ -17,6 +17,11 @@ How to write an entry:
 
 ## Unreleased
 
+### Added
+
+- **LibreDB Studio template.** A SQL IDE in the browser for your databases, in one step, with a generated password for
+  the first admin.
+
 ### Fixed
 
 - **Charts asked for from a time in the future.** `since` in the future made the requests for metrics and observability
