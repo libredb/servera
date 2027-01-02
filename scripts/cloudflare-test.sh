@@ -90,7 +90,9 @@ step "Proxy"
 expect "not before the domain is Live" "$(status POST "/domains/$DOM/cloudflare/proxy" '{"proxied":true}')" "409"
 
 # staging.example.com is behind Cloudflare's proxy. The server is made to find it here, as public DNS would.
-step "The proxy goes back on by itself"
+# A domain that was behind the proxy goes back behind it once it is live; the Go tests see that. An
+# installation with certificates of its own, as this one, leaves it to a person, and says why.
+step "A domain that was behind the proxy"
 STG=$(api POST "/services/$SVC/domains?environment=$ENV" '{"hostname":"staging.example.com"}' | json 'd["id"]')
 PLAN=$(api GET "/domains/$STG/cloudflare")
 expect "the plan says that it was on" "$(echo "$PLAN" | json 'd["proxy"]')" "True"
@@ -100,10 +102,11 @@ expect "and it is to come back" "$(json 'd["cloudflare"]["proxy"]' <"$WORK/appli
 docker exec -u 0 servera-server sh -c 'echo "203.0.113.10 staging.example.com" >> /etc/hosts'
 for _ in $(seq 10); do # the server reads its hosts file every few seconds
   api POST "/domains/$STG/check" >"$WORK/checked"
-  [ "$(records staging.example.com)" = "A 203.0.113.10 dns-only" ] || break
+  [ "$(json 'bool(d["cloudflare"].get("proxyTrouble"))' <"$WORK/checked")" = False ] || break
   sleep 1
 done
-expect "on again with the check that finds it live" "$(records staging.example.com)" "A 203.0.113.10 proxied"
+expect "it stays off where the certificates are our own" "$(records staging.example.com)" "A 203.0.113.10 dns-only"
+grep -q "makes its own certificates" "$WORK/checked" && ok "and the domain says why" || fail "the domain says: $(cat "$WORK/checked")"
 api POST "/domains/$STG/cloudflare/revert" >/dev/null
 expect "Move Back still works" "$(records staging.example.com)" "CNAME def456.up.railway.app proxied"
 
