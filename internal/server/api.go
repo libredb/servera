@@ -22,6 +22,7 @@ import (
 
 	"github.com/servera-build/servera/internal/codebundle"
 	"github.com/servera-build/servera/internal/model"
+	"github.com/servera-build/servera/internal/offsite"
 	"github.com/servera-build/servera/internal/protocol"
 	"github.com/servera-build/servera/scripts"
 )
@@ -261,7 +262,8 @@ func (s *Server) routes() http.Handler {
 	r.Get("/api/agent/connect", s.hub.handleConnect)
 	r.Post("/api/github/webhook", s.githubWebhook)
 	// Domains behind sign-in (ADR 0058): asked by the edges, and the way back from signing in.
-	r.Get("/api/edge/check", s.edgeCheck)
+	r.Get("/api/edge/check", s.edgeCheck) // edges that have not had a plan since v0.1.0-rc.60
+	r.Get("/api/edge/check/{serviceID}/{environmentID}", s.edgeCheck)
 	r.Get("/api/edge/signin", s.edgeSignin)
 	r.Get("/api/agent/whoami", s.agentWhoami)
 	r.Get("/api/home", s.getHome)
@@ -274,6 +276,9 @@ func (s *Server) routes() http.Handler {
 	r.Delete("/api/move/switch", s.moveSwitchStopped)
 	r.Post("/api/move/switch", s.moveSwitchThere)
 	r.Get("/api/agent/uploads/{uploadID}", s.agentDownloadUpload)
+	r.Get(offsite.DoorPath, s.useStorage)
+	r.Put(offsite.DoorPath, s.useStorage)
+	r.Delete(offsite.DoorPath, s.useStorage)
 	r.Get("/api/agent/bundles/{hash}", s.agentDownloadBundle)
 	r.Get("/install.sh", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")

@@ -93,7 +93,12 @@ func (s *Server) shipBinlogsOf(ctx context.Context, svc, env, node uuid.UUID, co
 	_ = s.store.db.QueryRow(ctx, `SELECT last_file, fresh_size FROM binlog_shipping WHERE service_id=$1 AND environment_id=$2`, svc, env).Scan(&last, &fresh)
 	req := protocol.BinlogShipRequest{Container: container, ArchiveDir: binlogArchive(svc, env), LastFile: last, FreshSize: fresh, Flush: flush}
 	if target != nil {
-		req.Offsite, req.OffsitePrefix = target, binlogArchive(svc, env)
+		// A server that cannot send them keeps them: copyBinlogs says why, and tries again.
+		to, done, err := s.storageFor(ctx, node, *target, storageFiles{write: []string{binlogArchive(svc, env) + "/"}})
+		defer done()
+		if err == nil {
+			req.Offsite, req.OffsitePrefix = to, binlogArchive(svc, env)
+		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -239,10 +244,10 @@ func (s *Server) pruneBinlogs(ctx context.Context) {
 		if f.node == nil || !s.hub.Online(*f.node) {
 			continue
 		}
-		req := protocol.DeleteBackupRequest{Location: f.loc}
-		if target != nil && f.key != "" {
-			req.Offsite, req.OffsiteKey = target, f.key
+		if target != nil && f.key != "" && deleteCopy(ctx, *target, f.key) != nil {
+			continue
 		}
+		req := protocol.DeleteBackupRequest{Location: f.loc}
 		if err := s.hub.RequestOK(ctx, *f.node, protocol.RequestDeleteBackup, req, nil, nil); err != nil {
 			continue
 		}
@@ -314,10 +319,22 @@ func (s *Server) binlogCopies(ctx context.Context, svc, env uuid.UUID, from int6
 	return files, nil
 }
 
-// binlogRefs tell a server where to read the files: its own, or the copies elsewhere.
-func (s *Server) binlogRefs(ctx context.Context, files []binlogCopy, node uuid.UUID) (refs []protocol.BinlogRef, err error) {
+// binlogRefs tell a server where to read the files: its own, or the copies elsewhere. Call done when it
+// has read them.
+func (s *Server) binlogRefs(ctx context.Context, files []binlogCopy, node uuid.UUID) (refs []protocol.BinlogRef, done func(), err error) {
 	target, _ := s.backupTarget(ctx)
-	identity, _, _ := s.backupIdentity(ctx)
+	identity, done, why := "", func() {}, error(nil)
+	if target != nil {
+		var keys []string
+		for _, f := range files {
+			if f.key != "" && f.status == "uploaded" {
+				keys = append(keys, f.key)
+			}
+		}
+		if target, done, why = s.storageFor(ctx, node, *target, storageFiles{read: keys}); target != nil && target.Door == nil {
+			identity, _, _ = s.backupIdentity(ctx)
+		}
+	}
 	for _, f := range files {
 		r := protocol.BinlogRef{Name: f.name, Location: f.loc, SHA256: f.sha}
 		if target != nil && f.key != "" && f.status == "uploaded" {
@@ -325,13 +342,16 @@ func (s *Server) binlogRefs(ctx context.Context, files []binlogCopy, node uuid.U
 		}
 		if f.node == nil || *f.node != node {
 			r.Location = ""
+			if r.Offsite == nil && why != nil {
+				return nil, done, why
+			}
 			if r.Offsite == nil {
-				return nil, fmt.Errorf("%s is on another server, and no copy of it is kept elsewhere", f.name)
+				return nil, done, fmt.Errorf("%s is on another server, and no copy of it is kept elsewhere", f.name)
 			}
 		}
 		refs = append(refs, r)
 	}
-	return refs, nil
+	return refs, done, nil
 }
 
 // mysqlPointInTimeRestore creates a new database whose data is the source's as it was at the target,
@@ -440,14 +460,17 @@ func (s *Server) mysqlPointInTimeRestore(ctx context.Context, src Service, envID
 	if err != nil {
 		return nsv, err
 	}
-	refs, err := s.binlogRefs(ctx, files, *active.NodeID)
+	refs, done, err := s.binlogRefs(ctx, files, *active.NodeID)
+	defer done()
 	if err != nil {
 		return nsv, err
 	}
+	baseRef, baseDone, why := s.copyOf(ctx, *active.NodeID, base)
+	defer baseDone()
 	req := protocol.BinlogReplayRequest{
 		Container: workloadName(nsv.Slug, active.ID, 0), MariaDB: src.Template == "mariadb", StartPos: basePos, Target: target.Unix(), StopFile: stopFile, StopPos: stopPos, Files: refs,
 		Base: protocol.RestoreRequest{BackupID: base.ID.String(), Engine: "mysql", Container: workloadName(nsv.Slug, active.ID, 0), Env: env,
-			Location: base.Location, SHA256: base.SHA256, Offsite: s.offsiteRef(ctx, base)},
+			Location: base.Location, SHA256: base.SHA256, Offsite: baseRef},
 	}
 	if base.NodeID != nil && *base.NodeID != *active.NodeID {
 		req.Base.Location = "" // that file is on another server
@@ -456,7 +479,7 @@ func (s *Server) mysqlPointInTimeRestore(ctx context.Context, src Service, envID
 	defer cancel()
 	var res protocol.BinlogReplayResult
 	if err := s.hub.RequestOK(cctx, *active.NodeID, protocol.RequestBinlogReplay, req, nil, &res); err != nil {
-		return nsv, fmt.Errorf("replay the binary log: %w", err)
+		return nsv, fmt.Errorf("replay the binary log: %w", withoutCopy(err, why))
 	}
 	s.log.Info("mysql point-in-time recovery", "source", src.ID, "service", nsv.ID, "target", target.UTC(), "stop", res.StopFile, "pos", res.StopPos)
 	return s.store.Restored(ctx, nsv.ID)

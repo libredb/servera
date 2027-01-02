@@ -174,9 +174,9 @@ func (s *Server) makeBackup(ctx context.Context, sv Service, b Backup, dep Deplo
 	target := fmt.Sprintf("%s/%s/%s-%s.%s", envID, serviceID, time.Now().UTC().Format("20060102T150405Z"), b.ID, ext)
 	b.Location = target
 	req := protocol.BackupRequest{BackupID: b.ID.String(), Engine: engine, Container: workloadName(sv.Slug, dep.ID, 0), Env: env, Target: target}
-	if t, err := s.backupTarget(ctx); err == nil && t != nil {
-		req.Offsite, req.OffsiteKey = t, offsiteKey(b)
-	}
+	copied := s.copyTo(ctx, *dep.NodeID, offsiteKey(b))
+	defer copied.done()
+	req.Offsite, req.OffsiteKey = copied.to, copied.sent
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Hour)
 	defer cancel()
 	var res protocol.BackupResult
@@ -192,14 +192,14 @@ func (s *Server) makeBackup(ctx context.Context, sv Service, b Backup, dep Deplo
 		// The cluster it belongs to: point-in-time recovery reads it with this image and this WAL.
 		_ = s.store.SetBackupCluster(context.Background(), b.ID, dep.Image, pgDataOf(env), s.store.WALPrefix(context.Background(), serviceID, envID))
 	}
-	if req.Offsite != nil {
+	if copied.in != "" {
 		status, detail := "uploaded", ""
-		if res.OffsiteError != "" {
-			status, detail = "failed", res.OffsiteError
-			s.log.Warn("off-site copy failed, will retry", "backup", b.ID, "err", res.OffsiteError)
-			s.emitBackupFailed(b, "the backup succeeded, but copying it elsewhere failed and is tried again: "+res.OffsiteError)
+		if why := copied.failed(res.OffsiteError); why != "" {
+			status, detail = "failed", why
+			s.log.Warn("off-site copy failed, will retry", "backup", b.ID, "err", why)
+			s.emitBackupFailed(b, "the backup succeeded, but copying it elsewhere failed and is tried again: "+why)
 		}
-		_ = s.store.SetBackupOffsite(context.Background(), b.ID, req.Offsite.Place(), req.OffsiteKey, status, detail)
+		_ = s.store.SetBackupOffsite(context.Background(), b.ID, copied.in, copied.key, status, detail)
 	}
 	return s.store.GetBackup(context.Background(), b.ID)
 }
@@ -290,11 +290,13 @@ func (s *Server) restoreInto(ctx context.Context, b Backup, sv Service, envID uu
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Hour)
 	defer cancel()
 	defer s.holdCensus(ctx, sv.ID, envID)() // tables go and come while it is restored (ADR 0107)
-	return s.hub.RequestOK(ctx, *dep.NodeID, protocol.RequestRestore, protocol.RestoreRequest{
+	ref, done, why := s.copyOf(ctx, *dep.NodeID, b)
+	defer done()
+	return withoutCopy(s.hub.RequestOK(ctx, *dep.NodeID, protocol.RequestRestore, protocol.RestoreRequest{
 		BackupID: b.ID.String(), Engine: engineOf(sv.Template), Container: workloadName(sv.Slug, dep.ID, 0),
-		Env: env, Location: b.Location, SHA256: b.SHA256, Offsite: s.offsiteRef(ctx, b),
+		Env: env, Location: b.Location, SHA256: b.SHA256, Offsite: ref,
 		KeepAccounts: envID != b.EnvironmentID,
-	}, nil, nil)
+	}, nil, nil), why)
 }
 
 // pruneBackups removes scheduled backups past their retention, locally and off-site.
@@ -307,13 +309,13 @@ func (s *Server) pruneBackups(ctx context.Context) {
 	target, _ := s.backupTarget(ctx)
 	for _, b := range expired {
 		node := s.backupNode(ctx, b)
-		if node == uuid.Nil {
+		if node == uuid.Nil || !s.hub.Online(node) {
+			continue // its copy elsewhere may be all there is of it: the two go together
+		}
+		if target != nil && b.OffsiteKey != "" && deleteCopy(ctx, *target, b.OffsiteKey) != nil {
 			continue
 		}
 		req := protocol.DeleteBackupRequest{Location: b.Location}
-		if target != nil && b.OffsiteKey != "" {
-			req.Offsite, req.OffsiteKey = target, b.OffsiteKey
-		}
 		if err := s.hub.RequestOK(ctx, node, protocol.RequestDeleteBackup, req, nil, nil); err != nil {
 			continue
 		}
@@ -381,8 +383,18 @@ func (s *Server) durabilityTick(ctx context.Context) {
 
 // copyElsewhere has a server send a file of its backup directory to the storage.
 func (s *Server) copyElsewhere(ctx context.Context, node uuid.UUID, location, key string, target offsite.Target) error {
-	return s.hub.RequestOK(ctx, node, protocol.RequestOffsiteUpload, protocol.OffsiteUploadRequest{Location: location, Key: key, Target: target}, nil, nil)
+	to, done, err := s.storageFor(ctx, node, target, storageFiles{write: []string{key}})
+	if err != nil {
+		return err
+	}
+	defer done()
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Hour)
+	defer cancel()
+	return s.hub.RequestOK(ctx, node, protocol.RequestOffsiteUpload, protocol.OffsiteUploadRequest{Location: location, Key: key, Target: *to}, nil, nil)
 }
+
+// offsiteRetries is how many backups a round of retryOffsite sends at most.
+const offsiteRetries = 20
 
 // retryOffsite copies elsewhere the backups that are not there. The storage is read anew for each: it
 // can change while the ones before are on their way.
@@ -391,7 +403,11 @@ func (s *Server) retryOffsite(ctx context.Context, upload func(node uuid.UUID, l
 	if err != nil {
 		return
 	}
+	sent := 0
 	for _, b := range pending {
+		if sent == offsiteRetries {
+			return
+		}
 		node := s.backupNode(ctx, b)
 		if node == uuid.Nil || !s.hub.Online(node) {
 			continue // the node holding the file is offline; retry later
@@ -404,7 +420,12 @@ func (s *Server) retryOffsite(ctx context.Context, upload func(node uuid.UUID, l
 		if key == "" {
 			key = offsiteKey(b)
 		}
-		if err := upload(node, b.Location, key, *target); err != nil {
+		if err := upload(node, b.Location, key, *target); errors.Is(err, errOldStorage) {
+			if b.OffsiteStatus == "failed" {
+				continue // it says so already, and must not take the place of one that can go
+			}
+			status, detail = "failed", err.Error()
+		} else if sent++; err != nil {
 			status, detail = "failed", err.Error()
 		}
 		_ = s.store.SetBackupOffsite(ctx, b.ID, target.Place(), key, status, detail)
@@ -474,12 +495,18 @@ func (s *Server) shipWAL(ctx context.Context, target *offsite.Target) {
 			window := backup.PITRDays
 			s.startRecovery(context.WithoutCancel(ctx), d, backup.Schedule != "")
 			req := protocol.ShipWALRequest{Container: workloadName(sv.Slug, d.ID, 0), ArchiveDir: walArchiveDir,
-				Prefix: s.store.WALPrefix(ctx, d.ServiceID, d.EnvironmentID), RetainDays: window + 1, WindowDays: window, Offsite: target}
+				Prefix: s.store.WALPrefix(ctx, d.ServiceID, d.EnvironmentID), RetainDays: window + 1, WindowDays: window}
+			to, done, why := s.logStorage(ctx, *d.NodeID, target, req.Prefix)
+			defer done()
+			req.Offsite = to
 			var res protocol.ShipWALResult
 			cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			err := s.hub.RequestOK(cctx, *d.NodeID, protocol.RequestShipWAL, req, nil, &res)
 			cancel()
 			msg := ""
+			if err == nil {
+				err = why // kept on its server, and sent nowhere
+			}
 			if err != nil {
 				msg = err.Error()
 				s.log.Warn("WAL shipping failed", "service", sv.Name, "err", err)
@@ -845,14 +872,18 @@ func (s *Server) recoverBeside(ctx context.Context, src Service, envID uuid.UUID
 	if err != nil || len(vols) == 0 {
 		return nsv, errors.New("the restored service has no volume")
 	}
-	identity, _, _ := s.backupIdentity(ctx)
+	baseRef, done, why := s.copyOf(ctx, node, base)
+	defer done()
 	req := protocol.PITRRequest{
 		Image: image, Volume: vols[0].DockerName(), MountPath: tpl.MountPath, PGData: pgDataOf(values),
 		TargetTime: target.UTC().Format(time.RFC3339Nano), TargetLSN: to.lsn, BaseLocation: base.Location, BaseSHA256: base.SHA256,
-		BaseOffsite: s.offsiteRef(ctx, base), SourceArchiveDir: walArchiveDir, Identity: identity,
+		BaseOffsite: baseRef, SourceArchiveDir: walArchiveDir,
 	}
 	if base.NodeID != nil && *base.NodeID != node {
 		req.BaseLocation = "" // the local file is on another node: use the off-site copy
+		if why != nil {
+			return nsv, why
+		}
 		if req.BaseOffsite == nil {
 			return nsv, errors.New("the backup it starts from is on another server, and no copy of it is kept elsewhere")
 		}
@@ -860,8 +891,21 @@ func (s *Server) recoverBeside(ctx context.Context, src Service, envID uuid.UUID
 	if dep, err := s.store.ActiveDeployment(ctx, src.ID, envID); err == nil && dep.NodeID != nil && *dep.NodeID == node && sameCluster {
 		req.SourceContainer = workloadName(src.Slug, dep.ID, 0)
 	}
+	var logWhy error // why the log elsewhere cannot be read, when there is one
 	if offTarget != nil {
-		req.WALOffsite, req.WALPrefix = offTarget, prefix
+		var to *offsite.Target
+		var done func()
+		to, done, logWhy = s.storageFor(ctx, node, *offTarget, storageFiles{read: []string{prefix + "/"}})
+		defer done()
+		if logWhy != nil && req.SourceContainer == "" {
+			return nsv, logWhy
+		}
+		if logWhy == nil {
+			req.WALOffsite, req.WALPrefix = to, prefix
+		}
+		if to != nil && to.Door == nil {
+			req.Identity, _, _ = s.backupIdentity(ctx)
+		}
 	}
 	if req.SourceContainer == "" && req.WALOffsite == nil {
 		if !sameCluster {
@@ -873,7 +917,13 @@ func (s *Server) recoverBeside(ctx context.Context, src Service, envID uuid.UUID
 	defer cancel()
 	var res protocol.PITRResult
 	if err := s.hub.RequestOK(cctx, node, protocol.RequestPITR, req, nil, &res); err != nil {
-		return nsv, err
+		if logWhy != nil && strings.Contains(err.Error(), "does not reach back") {
+			return nsv, fmt.Errorf("the log on the database's server has a gap, and its copy elsewhere cannot be read: %w", logWhy)
+		}
+		return nsv, withoutCopy(err, why)
+	}
+	if res.Short && logWhy != nil {
+		return nsv, fmt.Errorf("the log on the database's server has a gap, and its copy elsewhere cannot be read: %w", logWhy)
 	}
 	if res.Short {
 		s.restores.short(src.ID, envID, res.Reached)
@@ -1320,9 +1370,9 @@ func (s *Server) beginOwnBackup(ctx context.Context) (func() (*controlPlaneBacku
 func (s *Server) controlPlaneBackup(ctx context.Context, node uuid.UUID, now time.Time) (*controlPlaneBackup, error) {
 	name := now.Format("20060102T150405Z") + "-" + uuid.NewString() + ".dump"
 	req := protocol.BackupRequest{Engine: "postgres", Container: s.cfg.ControlPlaneDBContainer, Target: "control-plane/" + name}
-	if t, err := s.backupTarget(ctx); err == nil && t != nil {
-		req.Offsite, req.OffsiteKey = t, "control-plane/"+name+".age"
-	}
+	copied := s.copyTo(ctx, node, "control-plane/"+name+".age")
+	defer copied.done()
+	req.Offsite, req.OffsiteKey = copied.to, copied.sent
 	var res protocol.BackupResult
 	cctx, cancel := context.WithTimeout(ctx, time.Hour)
 	defer cancel()
@@ -1333,15 +1383,13 @@ func (s *Server) controlPlaneBackup(ctx context.Context, node uuid.UUID, now tim
 		return b, err
 	}
 	b.SizeBytes, b.SHA256 = res.SizeBytes, res.SHA256
-	place := ""
-	if req.Offsite != nil {
-		place = req.Offsite.Place()
-		b.OffsiteKey, b.Offsite = req.OffsiteKey, "uploaded"
-		if res.OffsiteError != "" {
-			b.Offsite, b.Error = "failed", res.OffsiteError
+	if copied.in != "" {
+		b.OffsiteKey, b.Offsite = copied.key, "uploaded"
+		if why := copied.failed(res.OffsiteError); why != "" {
+			b.Offsite, b.Error = "failed", why
 		}
 	}
-	s.recordControlPlaneBackup(ctx, b, node, place)
+	s.recordControlPlaneBackup(ctx, b, node, copied.in)
 	return b, nil
 }
 
@@ -1366,7 +1414,9 @@ func (s *Server) recordControlPlaneBackup(ctx context.Context, b *controlPlaneBa
 		for _, o := range old {
 			req := protocol.DeleteBackupRequest{Location: o.Location}
 			if target != nil && o.OffsiteKey != "" {
-				req.Offsite, req.OffsiteKey = target, o.OffsiteKey
+				if err := deleteCopy(ctx, *target, o.OffsiteKey); err != nil {
+					s.log.Warn("delete the copy of Servera's own backup", "key", o.OffsiteKey, "err", err)
+				}
 			} else if o.OffsiteKey != "" {
 				_ = s.leaveCopy(ctx, o.OffsiteKey)
 			}

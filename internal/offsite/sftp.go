@@ -10,6 +10,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -55,6 +56,9 @@ func openSFTP(ctx context.Context, c SFTPConfig, prefix string) (*sftpStore, err
 	if err != nil {
 		return nil, fmt.Errorf("connect %s: %w", addr, err)
 	}
+	// A server that takes the connection and then says nothing ends here too: cfg.Timeout is only ssh.Dial's.
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	sc, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
 	if err != nil {
 		conn.Close()
@@ -66,6 +70,7 @@ func openSFTP(ctx context.Context, c SFTPConfig, prefix string) (*sftpStore, err
 		client.Close()
 		return nil, fmt.Errorf("sftp %s: %w", addr, err)
 	}
+	_ = conn.SetDeadline(time.Time{})
 	return &sftpStore{ssh: client, client: sf, root: strings.TrimSuffix(prefix, "/")}, nil
 }
 
@@ -109,7 +114,49 @@ func (s *sftpStore) path(key string) string {
 	return path.Join(s.root, key)
 }
 
+// sftpGrace is how long a call may still take once its context is over.
+var sftpGrace = 10 * time.Second
+
+// within ends the connection when a call does not return although its context is over: the library's calls
+// know no context, and wait for a server that stopped answering for as long as it holds the connection.
+func (s *sftpStore) within(ctx context.Context) (returned func()) {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-done:
+		case <-time.After(sftpGrace):
+			s.ssh.Close()
+		}
+	})
+	return func() { stop(); close(done) }
+}
+
+// sftpStill is how long a file may not move at all before it counts as stuck. A slow one goes on.
+var sftpStill = 15 * time.Minute
+
+// moving is a context that ends once moved has not been called for sftpStill.
+func moving(ctx context.Context) (_ context.Context, moved, cancel func()) {
+	ctx, end := context.WithCancelCause(ctx)
+	t := time.AfterFunc(sftpStill, func() { end(errors.New("the storage stopped answering")) })
+	return ctx, func() { t.Reset(sftpStill) }, func() { t.Stop(); end(nil) }
+}
+
+type movingReader struct {
+	io.Reader
+	moved func()
+}
+
+func (m movingReader) Read(p []byte) (int, error) {
+	n, err := m.Reader.Read(p)
+	m.moved()
+	return n, err
+}
+
 func (s *sftpStore) Put(ctx context.Context, key string, r io.Reader) error {
+	ctx, moved, cancel := moving(ctx)
+	defer cancel()
+	defer s.within(ctx)()
+	r = movingReader{r, moved}
 	final := s.path(key)
 	if err := s.client.MkdirAll(path.Dir(final)); err != nil {
 		return fmt.Errorf("sftp mkdir: %w", err)
@@ -147,15 +194,29 @@ func (s *sftpStore) Put(ctx context.Context, key string, r io.Reader) error {
 	return nil
 }
 
-func (s *sftpStore) Get(_ context.Context, key string) (io.ReadCloser, error) {
+func (s *sftpStore) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	returned := s.within(ctx)
 	f, err := s.client.Open(s.path(key))
 	if err != nil {
+		returned()
 		return nil, fmt.Errorf("sftp open %s: %w", key, err)
 	}
-	return f, nil
+	return &sftpFile{File: f, returned: sync.OnceFunc(returned)}, nil
 }
 
-func (s *sftpStore) Delete(_ context.Context, key string) error {
+// sftpFile is being read until it is closed.
+type sftpFile struct {
+	*sftp.File
+	returned func()
+}
+
+func (f *sftpFile) Close() error {
+	defer f.returned()
+	return f.File.Close()
+}
+
+func (s *sftpStore) Delete(ctx context.Context, key string) error {
+	defer s.within(ctx)()
 	err := s.client.Remove(s.path(key))
 	if err != nil && errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -163,7 +224,8 @@ func (s *sftpStore) Delete(_ context.Context, key string) error {
 	return err
 }
 
-func (s *sftpStore) List(_ context.Context, prefix string) ([]string, error) {
+func (s *sftpStore) List(ctx context.Context, prefix string) ([]string, error) {
+	defer s.within(ctx)()
 	base := s.path(prefix)
 	var out []string
 	w := s.client.Walk(base)
@@ -184,6 +246,9 @@ func (s *sftpStore) List(_ context.Context, prefix string) ([]string, error) {
 }
 
 func (s *sftpStore) Close() error {
+	// It waits for the server to end the session, which one that stopped answering never does.
+	t := time.AfterFunc(5*time.Second, func() { s.ssh.Close() })
+	defer t.Stop()
 	s.client.Close()
 	return s.ssh.Close()
 }

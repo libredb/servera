@@ -1232,11 +1232,12 @@ type OffsiteUploadRequest struct {
 	Target   offsite.Target `json:"target"`
 }
 
-// OffsiteRef points at an off-site copy and carries the key needed to decrypt it.
+// OffsiteRef points at an off-site copy. Identity, the recovery key, goes to the home's own agent alone;
+// any other gets a Target of type door, which opens the copy for it (ADR 0142).
 type OffsiteRef struct {
 	Target   offsite.Target `json:"target"`
 	Key      string         `json:"key"`
-	Identity string         `json:"identity"`
+	Identity string         `json:"identity,omitempty"`
 }
 
 type RestoreRequest struct {
@@ -1645,6 +1646,11 @@ const FeatureUploads = "uploads"
 // FeatureStorageName: the agent's edge answers to EdgeAliases, and serves a Route that is Inside to the
 // environment networks alone, so it can be given StoragePrivateHost (ADR 0127).
 const FeatureStorageName = "storage-name"
+
+// FeatureStorageDoor: the agent reaches the storage of the copies elsewhere through the home, with a grant
+// for one request (offsite.DoorConfig, ADR 0142). An older one would need the storage's password, which no
+// server but the home gets.
+const FeatureStorageDoor = "storage-door"
 
 // StoragePrivateHost is where the apps on every server reach the buckets, at the edge inside their own
 // networks. A service's name has no dots, so none can take it (ADR 0127).

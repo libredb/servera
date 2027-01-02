@@ -14,12 +14,13 @@ import (
 	"filippo.io/age"
 )
 
-// Target describes where backups go. Secrets are included; it travels only between
-// the control plane and agents and is stored encrypted.
+// Target describes where backups go. Secrets are included: it is stored encrypted, and leaves the
+// control plane only for the agent beside it. Any other server gets a door instead (ADR 0142).
 type Target struct {
-	Type   string      `json:"type"` // sftp | s3
+	Type   string      `json:"type"` // sftp | s3 | door
 	SFTP   *SFTPConfig `json:"sftp,omitempty"`
 	S3     *S3Config   `json:"s3,omitempty"`
+	Door   *DoorConfig `json:"door,omitempty"`
 	Prefix string      `json:"prefix,omitempty"` // path/key prefix inside the target
 	// Recipient is the age public key backups are encrypted to. The matching identity
 	// (private key) is only needed to restore.
@@ -72,6 +73,11 @@ func Open(ctx context.Context, t Target) (Store, error) {
 			return nil, errors.New("s3 settings missing")
 		}
 		return openS3(*t.S3, t.Prefix)
+	case "door":
+		if t.Door == nil {
+			return nil, errors.New("door settings missing")
+		}
+		return openDoor(*t.Door)
 	}
 	return nil, fmt.Errorf("unknown backup target type %q", t.Type)
 }
@@ -79,6 +85,9 @@ func Open(ctx context.Context, t Target) (Store, error) {
 // Place names where a target keeps its files, without its secrets: another password or port leads to
 // the same ones.
 func (t Target) Place() string {
+	if t.Door != nil {
+		return t.Door.In
+	}
 	folder := "/" + strings.Trim(t.Prefix, "/")
 	if t.SFTP != nil {
 		return "sftp://" + t.SFTP.User + "@" + strings.ToLower(t.SFTP.Host) + folder
@@ -133,6 +142,10 @@ func Upload(ctx context.Context, st Store, recipient, key string, r io.Reader) (
 				err = cerr
 			}
 		}
+		if errors.Is(err, io.EOF) {
+			// One of a connection that broke, say. Who reads on would take it for the end of the file.
+			err = fmt.Errorf("the file broke off: %v", err) //nolint:errorlint // not wrapped, on purpose
+		}
 		pw.CloseWithError(err)
 	}()
 	err = st.Put(ctx, key, pr)
@@ -142,6 +155,9 @@ func Upload(ctx context.Context, st Store, recipient, key string, r io.Reader) (
 
 // Download decrypts the object at key into w.
 func Download(ctx context.Context, st Store, identity, key string, w io.Writer) (int64, error) {
+	if door, ok := st.(*doorStore); ok {
+		identity = door.identity // the recovery key stays at home
+	}
 	id, err := age.ParseX25519Identity(identity)
 	if err != nil {
 		return 0, fmt.Errorf("backup recovery key: %w", err)
@@ -156,6 +172,36 @@ func Download(ctx context.Context, st Store, identity, key string, w io.Writer) 
 		return 0, fmt.Errorf("decrypt %s: %w", key, err)
 	}
 	return io.Copy(w, dec)
+}
+
+// Reseal writes the object at key, encrypted anew to recipient, into w: for someone who may read this one
+// and does not hold the recovery key. Nothing is written before the object could be opened.
+func Reseal(ctx context.Context, st Store, identity, key, recipient string, w io.Writer) error {
+	id, err := age.ParseX25519Identity(identity)
+	if err != nil {
+		return fmt.Errorf("backup recovery key: %w", err)
+	}
+	rcpt, err := age.ParseX25519Recipient(recipient)
+	if err != nil {
+		return err
+	}
+	rc, err := st.Get(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	dec, err := age.Decrypt(rc, id)
+	if err != nil {
+		return fmt.Errorf("decrypt %s: %w", key, err)
+	}
+	enc, err := age.Encrypt(w, rcpt)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(enc, dec); err != nil {
+		return err
+	}
+	return enc.Close()
 }
 
 // NewKeyPair returns a fresh age identity and its recipient.

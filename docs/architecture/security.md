@@ -10,7 +10,7 @@ Run the test scripts named here against a dev stack to check a control still hol
 | Owner and members (dashboard, CLI, API tokens) | the projects their role and token scope allow | other workspaces, installation settings unless admin |
 | Application code (running containers) | its own environment's network and volumes | other environments, the control plane's internals, the node |
 | Build code (Dockerfile, Railpack steps, repository content) | its own source and its service's build cache | node files, other services' caches, the database, the agent, Git credentials for other hosts |
-| Worker nodes (agent with a node token) | the workloads placed on them | other nodes' secrets, the control plane database |
+| Worker nodes (agent with a node token) | the workloads placed on them | other nodes' secrets, the control plane database, the storage for the copies elsewhere and the recovery key |
 | Build servers ([ADR 0120](../adr/0120-build-servers.md)) | the source, the variables and the Git token of what they build, while they build it; the image it becomes | uploads and variables of anything else, images of other services |
 | Build servers that an extension adds ([ADR 0133](../adr/0133-extensions-add-build-servers.md)) | the same, for services of the projects a person chose for the extension; the provider and the extension's author can read it too | builds of other projects, services, volumes |
 | The internet | the public edge (dashboards, apps, TCP proxies) | everything else |
@@ -119,6 +119,19 @@ See [ADR 0017](../adr/0017-object-storage.md); checked by `scripts/storage-test.
   buckets. Garage's admin API is reachable on the system network only.
 - Deleting a bucket, its environment or project revokes the keys at once; data goes 48 hours later.
 - Off-site copies of bucket contents are encrypted with the installation's recovery key.
+
+## Copies elsewhere
+
+See [ADR 0142](../adr/0142-storage-behind-the-home.md).
+
+- Copies are encrypted on the server that has the data, before they leave it. The storage sees ciphertext only.
+- The storage's password and the recovery key stay on the home. Another server reaches the storage through the home,
+  for the files of the request it has and until that request is over; what it reads is encrypted anew for that one
+  request.
+- A server that was taken over can read the copies it is asked to restore, and overwrite or delete the log of a
+  database placed on it. Other copies, and Servera's own backup, are out of its reach.
+- Servers that ran v0.1.0-rc.60 or earlier were sent both with their requests. Change the storage's password if you
+  have reason not to trust one of them ([backups](../guides/backups.md#copies-of-several-servers)).
 
 ## Runtime
 

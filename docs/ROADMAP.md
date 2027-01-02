@@ -102,7 +102,7 @@ loses data. The release candidates moved toward it on three tracks.
 An external security review was on this list until 2026-12-25. People from outside have read the code and
 reported what they found, and those findings are fixed; a paid review stays welcome, and 1.0 does not wait for one.
 The plan was a week on one release candidate instead. The last one, v0.1.0-rc.60 of 29 December, brought security
-fixes, and 1.0 follows it after four days.
+fixes, and 1.0 follows it after four days with two more.
 
 From 1.0 on, the API (`/api/v1`), the CLI's commands and flags, `servera.json` and `servera.ts`, and `x-servera`
 in Compose files change only in ways that keep working, and anything to remove is deprecated for a release

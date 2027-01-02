@@ -145,6 +145,7 @@ record supersedes an earlier one.
 | [0139](0139-android-notifications-through-firebase.md) | Android notifications through Firebase | Accepted |
 | [0140](0140-unused-images.md) | Unused images go by themselves | Accepted |
 | [0141](0141-languages.md) | Languages: few, whole, and the site first | Accepted |
+| [0142](0142-storage-behind-the-home.md) | Only the home holds the storage for the copies elsewhere | Accepted |
 
 ## Template
 

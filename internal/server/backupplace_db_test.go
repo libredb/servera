@@ -86,6 +86,67 @@ func TestCopiesStayWhereTheyWereMade(t *testing.T) {
 
 // A copy that is under way while the storage changes went to the old one: it does not count in the new
 // one, and is made there.
+// Copies that a server with an older Servera cannot send take no place of those that can go, and a copy
+// stays as long as the backup it is of cannot be deleted with it.
+func TestCopiesOfServersThatCannot(t *testing.T) {
+	f := newKeptFixture(t)
+	ctx := t.Context()
+	target := offsite.Target{Type: "s3", S3: &offsite.S3Config{Endpoint: "127.0.0.1:1", Bucket: "one", Insecure: true}}
+	if err := f.s.saveSealed(ctx, settingBackupTarget, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.startPlace(ctx, target, nil); err != nil {
+		t.Fatal(err)
+	}
+	old, err := f.store.CreateNode(ctx, "old", hashToken("old"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var oldest, newest uuid.UUID
+	for i := range offsiteRetries + 3 {
+		b, err := f.store.CreateBackup(ctx, f.service.ID, f.env.ID, "logical", "schedule")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.FinishBackup(ctx, b.ID, "succeeded", "", "x/"+b.ID.String(), "abc", 10); err != nil {
+			t.Fatal(err)
+		}
+		node := old.ID
+		if i == offsiteRetries+2 {
+			node, newest = *f.deployment.NodeID, b.ID
+		} else if i == 0 {
+			oldest = b.ID
+		}
+		f.exec(t, `UPDATE backups SET offsite_status='pending', node_id=$2, created_at=now()-interval '5 days'+$3*interval '1 second' WHERE id=$1`, b.ID, node, i)
+	}
+	f.s.hub.agents = map[uuid.UUID]*agentConn{*f.deployment.NodeID: {}, old.ID: {}}
+	said := 0
+	for range 2 {
+		f.s.retryOffsite(ctx, func(node uuid.UUID, _, _ string, _ offsite.Target) error {
+			if node == old.ID {
+				said++
+				return errOldStorage
+			}
+			return nil
+		})
+	}
+	if b, err := f.store.GetBackup(ctx, newest); err != nil || b.OffsiteStatus != "uploaded" {
+		t.Errorf("the one that can go is %s, %v", b.OffsiteStatus, err)
+	}
+	if b, err := f.store.GetBackup(ctx, oldest); err != nil || b.OffsiteStatus != "failed" || said != 2*(offsiteRetries+2) {
+		t.Errorf("one that cannot is %s, %v, asked %d times", b.OffsiteStatus, err, said)
+	}
+
+	// Its server is away: neither the copy nor the record goes.
+	f.exec(t, `UPDATE backups SET offsite_status='uploaded', offsite_key='k', created_at=now()-interval '400 days' WHERE id=$1`, oldest)
+	f.s.hub.agents = map[uuid.UUID]*agentConn{}
+	began := time.Now()
+	f.s.pruneBackups(ctx)
+	if b, err := f.store.GetBackup(ctx, oldest); err != nil || b.OffsiteStatus != "uploaded" || time.Since(began) > 2*time.Second {
+		t.Errorf("after the cleaning it is %q, %v; the storage was asked for %s", b.OffsiteStatus, err, time.Since(began))
+	}
+}
+
 func TestCopyUnderWayWhileStorageChanges(t *testing.T) {
 	f := newKeptFixture(t)
 	ctx := t.Context()

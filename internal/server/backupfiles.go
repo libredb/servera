@@ -72,14 +72,16 @@ func (s *Server) removeBackup(ctx context.Context, b Backup) error {
 	if err != nil {
 		return err
 	}
-	if target != nil && b.OffsiteKey != "" {
-		req.Offsite, req.OffsiteKey = target, b.OffsiteKey
-	}
 	// A backup that failed may have left nothing to remove.
-	if req.Location != "" || req.OffsiteKey != "" {
+	if req.Location != "" || target != nil && b.OffsiteKey != "" {
 		node := s.backupNode(ctx, b)
 		if node == uuid.Nil || !s.hub.Online(node) {
 			return conflictError{s.keeperOffline(ctx, node)}
+		}
+		if target != nil && b.OffsiteKey != "" {
+			if err := deleteCopy(ctx, *target, b.OffsiteKey); err != nil {
+				return conflictError{fmt.Errorf("the backup's copy elsewhere could not be deleted: %w", err)}
+			}
 		}
 		if err := s.hub.RequestOK(ctx, node, protocol.RequestDeleteBackup, req, nil, nil); err != nil {
 			return conflictError{fmt.Errorf("the backup could not be deleted: %w", err)}
