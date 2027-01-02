@@ -62,7 +62,7 @@ client() {
   local port=$1 image=$2 ip
   shift 2
   ip=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$(docker ps -q --filter "name=-$port\$")")
-  docker run --rm --add-host "$HOST:$ip" -v "$WORK/ca.pem:/ca.pem:ro" --entrypoint "" "$image" "$@"
+  docker run --rm --quiet --add-host "$HOST:$ip" -v "$WORK/ca.pem:/ca.pem:ro" --entrypoint "" "$image" "$@"
 }
 
 api POST /auth/login "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" >/dev/null
