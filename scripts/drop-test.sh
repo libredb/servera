@@ -154,7 +154,10 @@ fi
 
 step "1. The examples, one of each language"
 EXAMPLES=()
-for d in "$ROOT"/examples/*/; do EXAMPLES+=("$(basename "$d")"); done
+for d in "$ROOT"/examples/*/; do
+  # An extension is added to an installation, which gives it its address and token: dropped, it has neither.
+  [ "$(basename "$d")" = extension ] || EXAMPLES+=("$(basename "$d")")
+done
 all "${EXAMPLES[@]}"
 ok "${#EXAMPLES[@]} of ${#EXAMPLES[@]} examples"
 forget
