@@ -9,17 +9,20 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/servera-build/servera/internal/protocol"
 )
 
 // Domains behind sign-in (ADR 0058). The edge asks /api/edge/check about every request to a
-// protected domain (forward auth). A visitor without a valid access cookie for that host is sent
+// protected domain (forward auth), and says for which service: a host can have a domain of its own that is
+// not served, under a wildcard that is. A visitor without a valid access cookie for that host is sent
 // to the dashboard, which, once they are signed in and can see the project, sends them back with a
 // one-minute grant; the check turns the grant into the host's own cookie. Cookies of the dashboard
 // never reach the protected host, nor the other way round.
@@ -148,6 +151,35 @@ func safePath(p string) string {
 	return p
 }
 
+// domainAsked is the domain whose route the edge is asking about.
+func (s *Server) domainAsked(r *http.Request, host string) (Domain, error) {
+	if chiParam(r, "serviceID") == "" {
+		// An edge with the routes of an earlier release does not say which service it asks for. It asks only
+		// about protected ones, so a domain that is not protected, or not the only one, is not the answer.
+		ds, err := s.domainsOf(r.Context(), host)
+		if err != nil {
+			return Domain{}, err
+		}
+		guarded := slices.DeleteFunc(slices.Clone(ds), func(d Domain) bool { return !d.Protected })
+		switch {
+		case len(guarded) == 0:
+			return ds[0], nil
+		case len(guarded) == 1 || guarded[0].ServiceID == guarded[1].ServiceID:
+			return guarded[0], nil
+		}
+		return Domain{}, ErrNotFound
+	}
+	service, err := uuidParam(r, "serviceID")
+	if err != nil {
+		return Domain{}, err
+	}
+	env, err := uuidParam(r, "environmentID")
+	if err != nil {
+		return Domain{}, err
+	}
+	return s.domainServed(r.Context(), host, func(d Domain) bool { return d.ServiceID == service && d.EnvironmentID == env })
+}
+
 // edgeCheck answers the edge: 204 lets the request through; anything else goes to the visitor.
 func (s *Server) edgeCheck(w http.ResponseWriter, r *http.Request) {
 	host, port := strings.ToLower(r.Header.Get("X-Servera-Host")), ""
@@ -155,21 +187,27 @@ func (s *Server) edgeCheck(w http.ResponseWriter, r *http.Request) {
 		host, port = host[:i], host[i:]
 	}
 	uri := safePath(r.Header.Get("X-Servera-Uri"))
-	d, err := s.domainServed(r.Context(), host)
+	d, err := s.domainAsked(r, host)
 	if err != nil {
 		// Not a domain of ours: never let it through on a guess.
 		http.Error(w, "Not found.\n", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	u, err := url.Parse(uri)
+	back := err == nil && u.Path == edgeAuthPath
+	if !d.Protected && back {
+		http.Error(w, "Open the address again.\n", http.StatusNotFound) // no service sees a grant
 		return
 	}
 	if !d.Protected {
 		w.WriteHeader(http.StatusNoContent) // turned off since the edge was configured
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	secure := r.Header.Get("X-Servera-Proto") != "http"
 
 	// Back from the dashboard with a grant: it becomes this host's cookie.
-	if u, err := url.Parse(uri); err == nil && u.Path == edgeAuthPath {
+	if back {
 		token := u.Query().Get("token")
 		g, ok := s.openEdgeToken("grant", host, token)
 		if !ok || !s.letsPass(r.Context(), g, d) || !useGrant(token) {
@@ -196,7 +234,7 @@ func (s *Server) edgeCheck(w http.ResponseWriter, r *http.Request) {
 			dashboard = "http://" + hs[len(hs)-1] + port
 		}
 	}
-	signin := dashboard + "/api/edge/signin?" + url.Values{"host": {host}, "path": {uri}}.Encode()
+	signin := dashboard + "/api/edge/signin?" + url.Values{"host": {host}, "path": {uri}, "domain": {d.ID.String()}}.Encode()
 	method := r.Header.Get("X-Servera-Method")
 	if (method == "" || method == http.MethodGet || method == http.MethodHead) && !strings.Contains(r.Header.Get("Accept"), "application/json") {
 		http.Redirect(w, r, signin, http.StatusFound)
@@ -206,19 +244,40 @@ func (s *Server) edgeCheck(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "Sign in to Servera to open this address: "+signin+"\n", http.StatusUnauthorized)
 }
 
+// domainToOpen is the domain a sign-in link is for: the one it names, if that is the one whose service gets
+// what is sent to the host now. A grant for it would otherwise arrive at another service, which could use it.
+func (s *Server) domainToOpen(ctx context.Context, host string, id uuid.UUID) (Domain, error) {
+	ds, err := s.domainsOf(ctx, host)
+	if err != nil {
+		return Domain{}, err
+	}
+	for _, d := range ds {
+		if id == uuid.Nil || d.ID == id {
+			return d, nil
+		}
+		dep, err := s.store.ActiveDeployment(ctx, d.ServiceID, d.EnvironmentID)
+		if errors.Is(err, ErrNotFound) || err == nil && dep.Config.Deploy.CronSchedule != "" {
+			continue // it has no route
+		}
+		return Domain{}, ErrNotFound // it has one, and comes first
+	}
+	return Domain{}, ErrNotFound
+}
+
 // edgeSignin runs on the dashboard: a signed-in person who can see the project goes back to the
 // protected host with a grant; anyone else signs in first.
 func (s *Server) edgeSignin(w http.ResponseWriter, r *http.Request) {
 	host := strings.ToLower(r.URL.Query().Get("host"))
 	path := safePath(r.URL.Query().Get("path"))
-	d, err := s.domainServed(r.Context(), host)
+	id, _ := uuid.Parse(r.URL.Query().Get("domain"))
+	d, err := s.domainToOpen(r.Context(), host, id)
 	if err != nil || !d.Protected {
 		http.Error(w, "This address is not protected by Servera.\n", http.StatusNotFound)
 		return
 	}
 	p, err := s.authenticate(r)
 	if err != nil || p.Kind != "session" {
-		next := "/api/edge/signin?" + url.Values{"host": {host}, "path": {path}}.Encode()
+		next := "/api/edge/signin?" + url.Values{"host": {host}, "path": {path}, "domain": {d.ID.String()}}.Encode()
 		http.Redirect(w, r, "/login?"+url.Values{"redirect": {next}}.Encode(), http.StatusFound)
 		return
 	}
@@ -348,21 +407,44 @@ func (s *Server) edgeAuthURL(ctx context.Context, nodeID uuid.UUID) string {
 // DomainByHost is the domain a host is served by: its own, else the wildcard of its parent
 // (ADR 0061).
 func (s *Store) DomainByHost(ctx context.Context, host string) (Domain, error) {
+	ds, err := s.DomainsByHost(ctx, host)
+	if err != nil {
+		return Domain{}, err
+	}
+	return ds[0], nil
+}
+
+// DomainsByHost are the domains that can serve a host, the first that is served winning: its own, then
+// the wildcard of its parent. A domain whose service does not run has no route, so the edge goes on to the
+// next. At least one, or ErrNotFound.
+func (s *Store) DomainsByHost(ctx context.Context, host string) ([]Domain, error) {
 	// Only a hostname is looked up: a string the edge or a link carries could be anything, and a
 	// grant made for "evil%2ecom/.example.com" would send its token to evil.com.
 	if !hostnameRe.MatchString(host) {
-		return Domain{}, ErrNotFound
+		return nil, ErrNotFound
 	}
-	// A name still served after the apps domain moved is its domain's too (ADR 0095).
-	d, err := scanDomain(s.db.QueryRow(ctx, `SELECT `+domainCols+` FROM domains WHERE hostname=lower($1) OR previous_hostname=lower($1)
-		ORDER BY previous_hostname=lower($1) LIMIT 1`, host))
-	if errors.Is(err, ErrNotFound) {
-		if label, parent, ok := strings.Cut(host, "."); ok && strings.Contains(parent, ".") && hostLabelRe.MatchString(label) {
-			return scanDomain(s.db.QueryRow(ctx, `SELECT `+domainCols+` FROM domains WHERE hostname=lower($1) OR previous_hostname=lower($1)
-				ORDER BY previous_hostname=lower($1) LIMIT 1`, "*."+parent))
+	names := []string{host}
+	if label, parent, ok := strings.Cut(host, "."); ok && strings.Contains(parent, ".") && hostLabelRe.MatchString(label) {
+		names = append(names, "*."+parent)
+	}
+	var ds []Domain
+	for _, name := range names {
+		// A name still served after the apps domain moved is its domain's too (ADR 0095).
+		rows, err := s.db.Query(ctx, `SELECT `+domainCols+` FROM domains WHERE hostname=lower($1) OR previous_hostname=lower($1)
+			ORDER BY hostname=lower($1) DESC`, name)
+		if err != nil {
+			return nil, err
 		}
+		found, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Domain, error) { return scanDomain(r) })
+		if err != nil {
+			return nil, err
+		}
+		ds = append(ds, found...)
 	}
-	return d, err
+	if len(ds) == 0 {
+		return nil, ErrNotFound
+	}
+	return ds, nil
 }
 
 // hostLabelRe is one label of a hostname.

@@ -73,3 +73,22 @@ which a deactivated account keeps (ADR 0073). Decided:
 Cookies of earlier releases do not name their session. They work while a session of the account from
 before they were made still stands; without one, the visitor signs in again. They are gone within seven
 days.
+
+## Amendment: the check names its service (2027-01-02)
+
+The edge asked about a host, and the control plane looked up the domain of that name. With a wildcard domain (ADR
+0061) the two could mean different services: a name may have a domain of its own that has no route, because its service
+does not run, and then the wildcard's route serves it. The answer was about one service and the request went to the
+other. Decided:
+
+- **The address the edge asks names the service and the environment of the route it stands before.** The decision is
+  about that service's domain for the host: its own name, or the wildcard above it. An agent of an earlier release takes
+  the address as it is, so it needs no update for this.
+- **The link to the sign-in names the domain too**, and the home gives a grant only when that domain's service is the
+  one reached at the host now. While the name's own service runs, a link for the wildcard above it gives none: the grant
+  would arrive at the other service.
+- **No service sees a grant.** The edge answers the address a visitor comes back to itself, on an open domain too. What
+  the database says and what an edge serves can differ for as long as a container takes to stop.
+- **An edge that still asks the old way**, until its routes are renewed, is answered only where there is no doubt: when
+  the domains that could be meant are of one service, or only one of them is protected, in which case that one decides.
+  Otherwise nobody gets in.

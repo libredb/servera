@@ -811,6 +811,8 @@ func (s *Server) desiredStateWithSnapshot(ctx context.Context, nodeID uuid.UUID,
 				if route.AuthURL == "" || !s.hub.hasFeature(nodeID, protocol.FeatureEdgeAuth) {
 					continue
 				}
+				// Which service it asks for: the host alone can name another one's domain that has no route.
+				route.AuthURL += "/" + route.ServiceID + "/" + route.EnvironmentID
 			}
 			ds.Routes = append(ds.Routes, route)
 			// After the apps domain moved, the old name answers too, until it is retired (ADR 0095).

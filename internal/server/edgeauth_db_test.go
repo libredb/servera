@@ -201,3 +201,145 @@ func TestDomainByHostWildcard(t *testing.T) {
 		}
 	}
 }
+
+// A host with a domain of its own that has no route is served by the wildcard above it: the edge then asks
+// for the wildcard's service, and is answered for that one.
+func TestProtectedWildcardUnderAnotherDomain(t *testing.T) {
+	f := newAskFixture(t)
+	ctx := t.Context()
+	wild, err := f.store.CreateDomain(ctx, f.web.ID, f.env.ID, "*.corp.example.com", "custom", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protect := func(d Domain, on bool) {
+		t.Helper()
+		if err := f.store.SetDomainProtected(ctx, d.ID, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	protect(wild, true)
+	// A project of somebody who cannot see the wildcard's.
+	other := f.person(t, "other@example.com", "")
+	ws, err := f.store.CreateWorkspace(ctx, other, "Other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, env, err := f.store.CreateProject(ctx, ws.ID, "Theirs", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sv, err := f.store.CreateService(ctx, NewService{ProjectID: p.ID, Name: "theirs", Kind: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := "admin.corp.example.com"
+	own, err := f.store.CreateDomain(ctx, sv.ID, env.ID, host, "custom", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := f.s.routes()
+	get := func(path string, set func(*http.Request)) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+		set(req)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	session := func(user uuid.UUID) (string, []byte) {
+		tok, hash := newToken("s_")
+		if err := f.store.CreateSession(ctx, hash, user, time.Now().Add(time.Hour), "test", "127.0.0.1"); err != nil {
+			t.Fatal(err)
+		}
+		return tok, hash
+	}
+	wildcards := "/api/edge/check/" + f.web.ID.String() + "/" + f.env.ID.String()
+	theirs := "/api/edge/check/" + sv.ID.String() + "/" + env.ID.String()
+	check := func(path string, user uuid.UUID) int {
+		t.Helper()
+		return get(path, func(r *http.Request) {
+			r.Header.Set("X-Servera-Host", host)
+			r.Header.Set("X-Servera-Uri", "/")
+			if user != uuid.Nil {
+				_, hash := session(user)
+				r.AddCookie(&http.Cookie{Name: edgeCookie, Value: f.s.sealEdgeToken(edgeToken{Kind: "access", Host: host, User: user, Session: hash, Expiry: time.Now().Add(edgeAccessTTL).Unix()})})
+			}
+		}).Code
+	}
+	old := "/api/edge/check" // an edge that still has the routes of an earlier release
+	for _, on := range []bool{false, true} {
+		protect(own, on)
+		for _, c := range []struct {
+			who       string
+			user      uuid.UUID
+			path      string
+			want      int
+			wantNoOwn int // while the name's own domain is not protected
+		}{
+			{"nobody, through the wildcard", uuid.Nil, wildcards, http.StatusFound, http.StatusFound},
+			{"the other's, through the wildcard", other, wildcards, http.StatusFound, http.StatusFound},
+			{"the owner, through the wildcard", f.owner.ID, wildcards, http.StatusNoContent, http.StatusNoContent},
+			{"nobody, to the name's own", uuid.Nil, theirs, http.StatusFound, http.StatusNoContent},
+			{"the other's, to the name's own", other, theirs, http.StatusNoContent, http.StatusNoContent},
+			{"nobody, an older edge", uuid.Nil, old, http.StatusNotFound, http.StatusFound},
+			{"the other's, an older edge", other, old, http.StatusNotFound, http.StatusFound},
+			{"a service without this host", f.owner.ID, "/api/edge/check/" + f.files.ID.String() + "/" + f.env.ID.String(), http.StatusNotFound, http.StatusNotFound},
+			{"no service at all", f.owner.ID, "/api/edge/check/x/y", http.StatusNotFound, http.StatusNotFound},
+		} {
+			want := c.want
+			if !on {
+				want = c.wantNoOwn
+			}
+			if got := check(c.path, c.user); got != want {
+				t.Errorf("own domain protected %v: %s: %d, want %d", on, c.who, got, want)
+			}
+		}
+	}
+
+	// Signing in is for the service that was asked for.
+	rec := get(wildcards, func(r *http.Request) {
+		r.Header.Set("X-Servera-Host", host)
+		r.Header.Set("X-Servera-Uri", "/")
+	})
+	at, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for who, want := range map[uuid.UUID]int{f.owner.ID: http.StatusFound, other: http.StatusForbidden} {
+		tok, _ := session(who)
+		if rec := get(at.RequestURI(), func(r *http.Request) { r.AddCookie(&http.Cookie{Name: sessionCookie, Value: tok}) }); rec.Code != want {
+			t.Errorf("signing in: %d, want %d", rec.Code, want)
+		}
+	}
+	// While the name's own service runs, its route gets what is sent to the host: a link that names the
+	// wildcard would hand that service a grant for the wildcard's.
+	var theirsRuns uuid.UUID
+	f.one(t, &theirsRuns, `INSERT INTO deployments (id, service_id, environment_id, status, config, trigger) VALUES (gen_random_uuid(), $1, $2, 'active', '{}', 'test') RETURNING id`, sv.ID, env.ID)
+	for _, on := range []bool{false, true} {
+		protect(own, on)
+		tok, _ := session(f.owner.ID)
+		if rec := get(at.RequestURI(), func(r *http.Request) { r.AddCookie(&http.Cookie{Name: sessionCookie, Value: tok}) }); rec.Code != http.StatusNotFound {
+			t.Errorf("signing in for the wildcard while the name's own runs: %d", rec.Code)
+		}
+	}
+	f.exec(t, `UPDATE deployments SET config='{"deploy":{"cronSchedule":"0 3 * * *"}}' WHERE id=$1`, theirsRuns) // a job has no route
+	tokOwner, _ := session(f.owner.ID)
+	if rec := get(at.RequestURI(), func(r *http.Request) { r.AddCookie(&http.Cookie{Name: sessionCookie, Value: tokOwner}) }); rec.Code != http.StatusFound {
+		t.Errorf("signing in while the name's own is a job: %d", rec.Code)
+	}
+	f.exec(t, `DELETE FROM deployments WHERE id=$1`, theirsRuns)
+	// A grant goes on to no service, one whose domain is open neither.
+	protect(own, false)
+	for uri, want := range map[string]int{"/": http.StatusNoContent, edgeAuthPath + "?token=x": http.StatusNotFound} {
+		if rec := get(theirs, func(r *http.Request) { r.Header.Set("X-Servera-Host", host); r.Header.Set("X-Servera-Uri", uri) }); rec.Code != want {
+			t.Errorf("%s at an open domain: %d, want %d", uri, rec.Code, want)
+		}
+	}
+	protect(own, true)
+	// A link that names another domain than the host's gives no grant for it.
+	q := url.Values{"host": {"evil.example.org"}, "path": {"/"}, "domain": {wild.ID.String()}}.Encode()
+	tok, _ := session(f.owner.ID)
+	if rec := get("/api/edge/signin?"+q, func(r *http.Request) { r.AddCookie(&http.Cookie{Name: sessionCookie, Value: tok}) }); rec.Code != http.StatusNotFound {
+		t.Errorf("a host the domain does not serve: %d", rec.Code)
+	}
+}

@@ -329,6 +329,8 @@ func (e *Edge) renderWith(routes []protocol.Route, opts renderOpts, certs ...Cer
 				continue // never serve a protected host unprotected
 			}
 			handlers = append(handlers, auth)
+		} else if r.ServiceID != "" {
+			handlers = append(handlers, keepGrant)
 		}
 		if r.Unavailable {
 			// Every server running it is offline: say so at once (Retry-After for clients that
@@ -681,6 +683,18 @@ func route0(ups []obj) obj {
 // uploads, server-sent events and WebSockets run as long as they need.
 // edgeAccessCookie is the control plane's cookie for a protected host (server/edgeauth.go).
 const edgeAccessCookie = "servera_access"
+
+// keepGrant answers the address a visitor comes back to from signing in (server/edgeauth.go), which carries
+// the grant. No service sees one: the name it is for may have changed hands while it was on its way.
+var keepGrant = obj{"handler": "subroute", "routes": []obj{{
+	"match": []obj{{"path": []string{"/.servera/auth"}}},
+	"handle": []obj{{
+		"handler":     "static_response",
+		"status_code": 404,
+		"headers":     obj{"Cache-Control": []string{"no-store"}, "Content-Type": []string{"text/plain; charset=utf-8"}},
+		"body":        "Open the address again.\n",
+	}},
+}}}
 
 // forwardAuth asks authURL whether a request may pass (ADR 0058), as Caddy's forward_auth does: the
 // request goes there as a GET with its host, path and cookies; a 2xx answer lets it on to the
