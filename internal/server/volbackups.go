@@ -135,9 +135,9 @@ func (s *Server) makeVolumeBackup(ctx context.Context, sv Service, v Volume, b B
 	_ = s.store.SetBackupRunning(ctx, b.ID, *v.NodeID)
 	b.Location = fmt.Sprintf("%s/%s/%s-%s.tar.gz", envID, sv.ID, time.Now().UTC().Format("20060102T150405Z"), b.ID)
 	req := protocol.VolumeBackupRequest{BackupID: b.ID.String(), Volume: v.DockerName(), Target: b.Location, Pause: inst.Config.Backup.Pause}
-	if t, err := s.backupTarget(ctx); err == nil && t != nil {
-		req.Offsite, req.OffsiteKey = t, offsiteKey(b)
-	}
+	copied := s.copyTo(ctx, *v.NodeID, offsiteKey(b))
+	defer copied.done()
+	req.Offsite, req.OffsiteKey = copied.to, copied.sent
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Hour)
 	defer cancel()
 	var res protocol.VolumeBackupResult
@@ -152,13 +152,13 @@ func (s *Server) makeVolumeBackup(ctx context.Context, sv Service, v Volume, b B
 		return b, errors.New(msg)
 	}
 	_ = s.store.FinishBackup(context.Background(), b.ID, "succeeded", changedNote(res.Changed), res.Location, res.SHA256, res.SizeBytes)
-	if req.Offsite != nil {
+	if copied.in != "" {
 		status, detail := "uploaded", ""
-		if res.OffsiteError != "" {
-			status, detail = "failed", res.OffsiteError
-			s.emitBackupFailed(b, "the backup succeeded, but copying it elsewhere failed and is tried again: "+res.OffsiteError)
+		if why := copied.failed(res.OffsiteError); why != "" {
+			status, detail = "failed", why
+			s.emitBackupFailed(b, "the backup succeeded, but copying it elsewhere failed and is tried again: "+why)
 		}
-		_ = s.store.SetBackupOffsite(context.Background(), b.ID, req.Offsite.Place(), req.OffsiteKey, status, detail)
+		_ = s.store.SetBackupOffsite(context.Background(), b.ID, copied.in, copied.key, status, detail)
 	}
 	return s.store.GetBackup(context.Background(), b.ID)
 }
@@ -263,7 +263,9 @@ func (s *Server) restoreVolumeBackup(ctx context.Context, b Backup) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Hour)
 	defer cancel()
-	return s.hub.RequestOK(ctx, *v.NodeID, protocol.RequestVolumeRestore, protocol.VolumeRestoreRequest{
-		BackupID: b.ID.String(), Volume: v.DockerName(), Location: b.Location, SHA256: b.SHA256, Offsite: s.offsiteRef(ctx, b),
-	}, nil, nil)
+	ref, done, why := s.copyOf(ctx, *v.NodeID, b)
+	defer done()
+	return withoutCopy(s.hub.RequestOK(ctx, *v.NodeID, protocol.RequestVolumeRestore, protocol.VolumeRestoreRequest{
+		BackupID: b.ID.String(), Volume: v.DockerName(), Location: b.Location, SHA256: b.SHA256, Offsite: ref,
+	}, nil, nil), why)
 }

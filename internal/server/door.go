@@ -252,14 +252,26 @@ func (n domainNames) hostOfLocal(local string) string {
 	return host
 }
 
-// domainServed is the domain a request's host is served by, under its own name or its
-// local one.
-func (s *Server) domainServed(ctx context.Context, host string) (Domain, error) {
-	d, err := s.store.DomainByHost(ctx, host)
-	if errors.Is(err, ErrNotFound) && s.localToo() {
-		return s.store.DomainByHost(ctx, s.names().hostOfLocal(host))
+// domainServed is the domain that a request's host is served by, under its own name or its local one:
+// the first of those it can be that is meant.
+func (s *Server) domainServed(ctx context.Context, host string, meant func(Domain) bool) (Domain, error) {
+	ds, err := s.domainsOf(ctx, host)
+	if err != nil {
+		return Domain{}, err
 	}
-	return d, err
+	if i := slices.IndexFunc(ds, meant); i >= 0 {
+		return ds[i], nil
+	}
+	return Domain{}, ErrNotFound
+}
+
+// domainsOf is DomainsByHost for a host's own name or its local one.
+func (s *Server) domainsOf(ctx context.Context, host string) ([]Domain, error) {
+	if s.localToo() {
+		// A local name is always the twin of another one, never a domain stored under it (planner).
+		host = s.names().hostOfLocal(host)
+	}
+	return s.store.DomainsByHost(ctx, host)
 }
 
 // withLocalRoutes adds each route's twin under .localhost: the same route, so sign-in, limits, sleep

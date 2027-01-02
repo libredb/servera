@@ -132,6 +132,19 @@ The storage only sees ciphertext.
 Until there is a storage, [the list of what waits for you](needs.md) says that your backups are only on
 your server, and every database's Backups says the same.
 
+### Copies of several servers
+
+Only the home, the server Servera itself runs on, knows the storage's password and the recovery key. The other servers
+send their copies through it, already encrypted, and read back only what they are asked to restore
+([ADR 0142](../adr/0142-storage-behind-the-home.md)). So the home's traffic counts for all of them.
+
+A server with an older version of Servera makes its backups as before, but sends none elsewhere until it is updated
+under Settings → Updates. The database says so.
+
+Up to v0.1.0-rc.60 every server was sent the password and the key with its work. If you have reason not to trust one
+of them, change the password (or the access key) at your storage provider, then enter the new one in **Copies
+elsewhere**.
+
 ### The recovery kit
 
 The key that opens the copies is made by Servera and stored encrypted with `SERVERA_SECRET_KEY`.

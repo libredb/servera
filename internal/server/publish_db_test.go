@@ -212,8 +212,19 @@ func TestPublishAndStop(t *testing.T) {
 			t.Errorf("%s has no route", h)
 		}
 	}
-	if d, err := s.domainServed(ctx, "web-shop.localhost"); err != nil || d.Hostname != "web-shop.example.com" {
+	if d, err := s.domainServed(ctx, "web-shop.localhost", func(Domain) bool { return true }); err != nil || d.Hostname != "web-shop.example.com" {
 		t.Errorf("web-shop.localhost is served by %q, %v", d.Hostname, err)
+	}
+	// A domain that an import stored under a local name has no route, so it does not answer for the twin.
+	stored, err := x.store.CreateDomain(ctx, x.web.ID, x.env, "web-shop.localhost", "custom", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, err := s.domainServed(ctx, "web-shop.localhost", func(Domain) bool { return true }); err != nil || d.ID == stored.ID {
+		t.Errorf("web-shop.localhost is served by %q, %v", d.Hostname, err)
+	}
+	if err := x.store.DeleteDomain(ctx, stored.ID); err != nil {
+		t.Fatal(err)
 	}
 	for host, want := range map[string]string{"k7f3q.servera.run.localhost:4080": "http://k7f3q.servera.run.localhost:4080", "servera.example.com": "https://servera.example.com",
 		"evil.example": "https://servera.example.com"} {

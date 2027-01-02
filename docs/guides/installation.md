@@ -22,8 +22,7 @@ curl -fsSL https://get.servera.build | sudo bash
 ```
 
 `get.servera.build` leads to [`scripts/get.sh`](../../scripts/get.sh) in this repository. It finds
-the newest release (the newest final one, or the newest release candidate while there is none),
-downloads that release's `install.sh`, checks it against the release's `checksums.txt`, and runs it.
+the newest final release, downloads that release's `install.sh`, checks it against the release's `checksums.txt`, and runs it.
 The installer asks for your domain, or gets a free name; it says what it will do and asks before
 doing it. In a terminal it then shows one line per step; what the commands print goes to
 `/var/log/servera-install.log`, whose last lines it shows if a step fails. Without a terminal, or with
@@ -31,7 +30,7 @@ doing it. In a terminal it then shows one line per step; what the commands print
 
 To read the installer before it runs, download `install.sh` from a
 [release](https://github.com/servera-build/servera/releases), read it, then run it with the release
-to install: `sudo bash install.sh --version v0.1.0-rc.60`.
+to install: `sudo bash install.sh --version v1.0.0`.
 
 ## What it changes on your server
 
@@ -100,7 +99,7 @@ Both can change later, from Settings → Domains ([Move to another domain](movin
 
 ## Other ways to install
 
-`SERVERA_VERSION=v0.1.0-rc.60` (in `sudo SERVERA_VERSION=v0.1.0-rc.60 bash`) installs that release
+`SERVERA_VERSION=v1.0.0` (in `sudo SERVERA_VERSION=v1.0.0 bash`) installs that release
 instead of the newest.
 
 The images are public on `ghcr.io`; `--registry-user` and `--registry-token` are only for a private
@@ -130,11 +129,11 @@ The setup token is not printed: it is `SERVERA_SETUP_TOKEN` in `/opt/servera/.en
 ### Servers without internet access or a public address
 
 - **Offline install:** on a machine with access, pull and `docker save -o servera.tar` these images:
-  `ghcr.io/servera-build/servera-server:v0.1.0-rc.60`, `ghcr.io/servera-build/servera-agent:v0.1.0-rc.60`, and every
+  `ghcr.io/servera-build/servera-server:v1.0.0`, `ghcr.io/servera-build/servera-agent:v1.0.0`, and every
   other image the release's [`compose.yaml`](../../deploy/production/compose.yaml) names: the edge
   (`ghcr.io/servera-build/servera-edge:<edge version>`,
   [ADR 0063](../adr/0063-rate-limits-and-the-edge-image.md)), PostgreSQL, Garage and BuildKit. Copy the file
-  over, and run the installer with `--version v0.1.0-rc.60 --images servera.tar`. Upgrades work the same way:
+  over, and run the installer with `--version v1.0.0 --images servera.tar`. Upgrades work the same way:
   `docker load -i …` then `upgrade.sh --version … --no-pull`. An image that is missing is named before anything
   changes.
 - **TLS:** `--tls acme` (default) gets Let's Encrypt certificates and needs the domains to point at

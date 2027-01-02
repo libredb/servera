@@ -146,11 +146,11 @@ A check on every pull request says which commits lack it.
 
 ## Releases
 
-Until 1.0, a release candidate (`v0.1.0-rc.N`) every **week**, from what is on main and passes CI,
-the upgrade-path test from the previous release and the changelog's review. A week with nothing
-worth upgrading for is skipped, not padded. From 1.0 on, a minor release every month and patch
-releases when a fix cannot wait; a security fix is released as soon as it is ready, whatever the
-day (its notes get a **Security** section, and the dashboard asks every administrator to upgrade).
+A minor release every **month**, from what is on main and passes CI, the upgrade-path test from the
+previous release and the changelog's review. A month with nothing worth upgrading for is skipped, not
+padded. A fix that cannot wait gets a patch release; a security fix is released as soon as it is ready,
+whatever the day (its notes get a **Security** section, and the dashboard asks every administrator to
+upgrade).
 
 Each release's notes are its section of [`CHANGELOG.md`](CHANGELOG.md); the release workflow
 refuses a final release without **Upgrade notes**. [Upgrading](docs/guides/upgrading.md) says what

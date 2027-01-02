@@ -167,8 +167,7 @@ func (s *Server) drill(ctx context.Context, sv Service, envID uuid.UUID, engine 
 	if b == nil {
 		return nil, errors.New("there is no successful backup to restore")
 	}
-	ref := s.offsiteRef(ctx, *b)
-	nodeID, err := s.drillNode(*b, ref)
+	nodeID, err := s.drillNode(*b, s.offsiteRef(ctx, *b))
 	if err != nil {
 		return nil, err
 	}
@@ -184,12 +183,14 @@ func (s *Server) drill(ctx context.Context, sv Service, envID uuid.UUID, engine 
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
 	var res protocol.RestoreDrillResult
+	ref, done, why := s.copyOf(ctx, nodeID, *b)
+	defer done()
 	err = s.hub.RequestOK(ctx, nodeID, protocol.RequestRestoreDrill, protocol.RestoreDrillRequest{
 		BackupID: b.ID.String(), Engine: engine, Image: image, Location: b.Location, SHA256: b.SHA256,
 		Offsite: ref, PreferOffsite: ref != nil, MemoryMB: 2048,
 	}, nil, &res)
 	if err != nil {
-		return nil, err
+		return nil, withoutCopy(err, why)
 	}
 	return &res, nil
 }

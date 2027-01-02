@@ -171,6 +171,7 @@ type Server struct {
 	empty          emptier                     // a server whose services all move away (nodeempty.go)
 	addressProblem atomic.Pointer[string]      // what keeps the installation's address from moving to the home
 	sends          moveSends                   // commands that copy the data of a move here
+	doors          storageDoor                 // what servers may reach in the storage now (ADR 0142)
 	longRequests   atomic.Int64                // requests under way that start long work
 	schedule       scheduleMark                // how far the scheduler has come, for a home that moves
 	stop           context.CancelCauseFunc     // ends Run

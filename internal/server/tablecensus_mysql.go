@@ -350,7 +350,8 @@ func (s *Server) searchBinlog(ctx context.Context, t *dbTarget, was tableCensus,
 	if len(copies) == 0 || binlogNumber(copies[0].name) != first {
 		return f, errors.New("a part of the log was not copied")
 	}
-	files, err := s.binlogRefs(ctx, copies, *t.dep.NodeID)
+	files, done, err := s.binlogRefs(ctx, copies, *t.dep.NodeID)
+	defer done()
 	if err != nil {
 		return f, err
 	}

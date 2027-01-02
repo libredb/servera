@@ -22,10 +22,52 @@ How to write an entry:
 - **LibreDB Studio template.** A SQL IDE in the browser for your databases, in one step, with a generated password for
   the first admin.
 
+## v1.0.0 (2027-01-02)
+
+The first final release. Servera runs apps, databases, buckets, functions and cron jobs on servers of your own, and
+keeps a way back for the day something goes wrong: a version whose pages fail does not go live, what you delete is kept
+for seven days, a database goes back to any second of the past week, and an agent has to ask you.
+
+1.0 brings no new feature. It is v0.1.0-rc.60 with the fixes below, and a promise.
+
+Thank you to everyone who built it with us: @merttopuz, @omersrnone, @fmkoc, @batuhanozkose, @Yuj100, @hasaneks,
+@AtharvVhanalkar, @shivakumar777-web, @flaviomartil, @kanalia7355, @ProstoAndriuha, @EminCimen, @Furox-Art, @ValenscoA
+and @metecan. And to everyone who said what was broken, above all to those who reported it in private.
+
+### Security
+
+@EminCimen found both of these and reported them in private. Thank you.
+
+- **Every server was given the storage for the copies elsewhere, and the recovery key** (high), on installations with
+  more than one server. Somebody who took over one server could have read or deleted the backups of all of them. Both now
+  stay on the server Servera itself runs on, and the others reach only the files of the work they have.
+- **A protected wildcard domain could be opened without signing in** (high), by a member of the same installation who
+  had a name under it as a domain of their own. Who may come in is now decided for the service that answers.
+
+### Added
+
+- **What you build on Servera keeps working.** The API, the CLI, what webhooks send, `servera.json`, `servera.ts` and
+  `x-servera` in a Compose file change only in ways that keep working, through every 1.x. What has to go is announced
+  in a release before it goes. [What stays the same](docs/guides/what-stays-the-same.md) has it in full, and what it
+  leaves out: extensions are still a beta.
+
 ### Fixed
 
 - **Charts asked for from a time in the future.** `since` in the future made the requests for metrics and observability
   fail without an answer. They now say what is wrong. Thanks to @batuhanozkose.
+- **The log of a service that is being moved.** It closed while the data was still being copied, so an open page of the
+  deployment did not show what came after.
+- **The end of a range in Logs.** Typing a time that begins with 0, such as 09:30, moved the end to the day before.
+
+### Upgrade notes
+
+- Nothing to do. An installation that updates itself waits for you this once, since 1.0 begins a new series: press
+  **Update** in Settings → Updates.
+- Nothing to do with one server. With several, update them all under Settings → Updates: until then an older one makes
+  its backups but sends no copies elsewhere. If you have reason not to trust one of them, also change the password at
+  your storage provider ([backups](docs/guides/backups.md#copies-of-several-servers)).
+- Nothing to do for domains behind sign-in. What is open on them during the update, such as a WebSocket or an upload,
+  ends once.
 
 ## v0.1.0-rc.60 (2026-12-29)
 

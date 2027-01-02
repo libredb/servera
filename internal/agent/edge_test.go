@@ -110,6 +110,28 @@ func TestEdgeForwardAuth(t *testing.T) {
 	}
 }
 
+// A grant on its way back from signing in goes to no service: an open one's route answers it itself, and a
+// protected one's asks the control plane. The dashboard's own routes are left alone.
+func TestEdgeKeepsGrants(t *testing.T) {
+	e := NewEdge("unix:///run/servera-edge/admin.sock", "", "http://servera-agent:9000/ask")
+	for what, c := range map[string]struct {
+		route protocol.Route
+		want  bool
+	}{
+		"open":      {protocol.Route{Host: "a.example.com", Upstreams: []string{"srv-web-x-0:3000"}, TLS: "acme", ServiceID: "s", EnvironmentID: "e"}, true},
+		"asleep":    {protocol.Route{Host: "a.example.com", TLS: "acme", ServiceID: "s", EnvironmentID: "e", Asleep: true}, true},
+		"protected": {protocol.Route{Host: "a.example.com", Upstreams: []string{"srv-web-x-0:3000"}, TLS: "acme", ServiceID: "s", EnvironmentID: "e", AuthURL: "https://panel.example.com/api/edge/check/s/e"}, false},
+		"dashboard": {protocol.Route{Host: "panel.example.com", Upstreams: []string{"servera-server:8080"}, TLS: "acme"}, false},
+	} {
+		raw, _ := json.Marshal(e.render([]protocol.Route{c.route}))
+		s := string(raw)
+		kept := strings.Index(s, `"path":["/.servera/auth"]`)
+		if (kept >= 0) != c.want || c.want && kept > strings.Index(s, `"handler":"reverse_proxy"`) {
+			t.Errorf("%s: %s", what, s)
+		}
+	}
+}
+
 func TestEdgeHidesAccessCookie(t *testing.T) {
 	e := NewEdge("unix:///run/servera-edge/admin.sock", "", "")
 	raw, _ := json.Marshal(e.render([]protocol.Route{

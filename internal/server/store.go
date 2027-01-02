@@ -2892,7 +2892,7 @@ func (s *Store) SetBackupOffsite(ctx context.Context, id uuid.UUID, place, key, 
 // PendingOffsite returns successful backups whose off-site copy is missing.
 func (s *Store) PendingOffsite(ctx context.Context) ([]Backup, error) {
 	rows, err := s.db.Query(ctx, `SELECT `+backupCols+` FROM backups WHERE status='succeeded'
-		AND offsite_status IN ('pending','failed') AND created_at > now() - interval '14 days' ORDER BY created_at LIMIT 20`)
+		AND offsite_status IN ('pending','failed') AND created_at > now() - interval '14 days' ORDER BY created_at LIMIT 2000`)
 	if err != nil {
 		return nil, err
 	}

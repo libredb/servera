@@ -28,6 +28,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/servera-build/servera/internal/home"
+	"github.com/servera-build/servera/internal/offsite"
 	"github.com/servera-build/servera/internal/protocol"
 	"github.com/servera-build/servera/internal/takeover"
 	"github.com/servera-build/servera/internal/wire"
@@ -145,6 +146,7 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	urls := loadServerURLs(cfg.DataDir, cfg.ServerURL)
 	cp := newControlPlane(docker, cfg.DataDir, cfg.Token, log)
 	rt.downloadBundle = bundleDownloader(urls.http, cp)
+	offsite.SetHome(offsite.Home{URL: urls.http, Client: cp.http, Bearer: cp.bearer})
 	rt.networkGrace = cfg.NetworkGrace
 	a := &Agent{
 		meshPrivate: priv,
@@ -269,7 +271,7 @@ func (a *Agent) session(ctx context.Context) error {
 		Jobs:            a.knownJobs(),
 		Witness:         a.cfg.Witness,
 		NoPublicAddress: a.cfg.NoPublicAddress,
-		Features:        []string{protocol.FeatureAddresses, protocol.FeatureUpgrader, protocol.FeatureImageCopy, protocol.FeatureImageNames, protocol.FeatureImageGC, protocol.FeatureUnusedImages, protocol.FeatureVolumeGC, protocol.FeatureSupervised, protocol.FeatureNetworkPrune, protocol.FeatureTakeover, protocol.FeatureStaticBuild, protocol.FeatureEdgeAuth, protocol.FeaturePooler, protocol.FeatureSleep, protocol.FeatureFunctions, protocol.FeatureGateway, protocol.FeatureUnavailable, protocol.FeatureTunnel, protocol.FeatureServerURL, protocol.FeatureWildcardCert, protocol.FeaturePageCheck, protocol.FeatureJobs, protocol.FeatureExecWaits, protocol.FeatureHome, protocol.FeatureUploads, protocol.FeatureStorageName, protocol.FeatureExtensionName, protocol.FeatureStartArgs},
+		Features:        []string{protocol.FeatureAddresses, protocol.FeatureUpgrader, protocol.FeatureImageCopy, protocol.FeatureImageNames, protocol.FeatureImageGC, protocol.FeatureUnusedImages, protocol.FeatureVolumeGC, protocol.FeatureSupervised, protocol.FeatureNetworkPrune, protocol.FeatureTakeover, protocol.FeatureStaticBuild, protocol.FeatureEdgeAuth, protocol.FeaturePooler, protocol.FeatureSleep, protocol.FeatureFunctions, protocol.FeatureGateway, protocol.FeatureUnavailable, protocol.FeatureTunnel, protocol.FeatureServerURL, protocol.FeatureWildcardCert, protocol.FeaturePageCheck, protocol.FeatureJobs, protocol.FeatureExecWaits, protocol.FeatureHome, protocol.FeatureUploads, protocol.FeatureStorageName, protocol.FeatureExtensionName, protocol.FeatureStartArgs, protocol.FeatureStorageDoor},
 	}); err != nil {
 		return err
 	}

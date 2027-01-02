@@ -734,9 +734,14 @@ func (s *Server) runsOn(ctx context.Context, dep Deployment, dir string) (bool, 
 // off-site under its own prefix, and a base backup of the new cluster is taken.
 func (s *Server) afterSwitch(ctx context.Context, t dbTarget, doc rebuildDoc) {
 	if target, _ := s.backupTarget(ctx); target != nil {
-		req := protocol.ShipWALRequest{Container: workloadName(t.sv.Slug, t.dep.ID, 0), ArchiveDir: doc.Archive, Prefix: doc.FromPrefix, Offsite: target}
+		req := protocol.ShipWALRequest{Container: workloadName(t.sv.Slug, t.dep.ID, 0), ArchiveDir: doc.Archive, Prefix: doc.FromPrefix}
 		var res protocol.ShipWALResult
-		if err := s.hub.RequestOK(ctx, *t.dep.NodeID, protocol.RequestShipWAL, req, nil, &res); err != nil {
+		to, done, err := s.logStorage(ctx, *t.dep.NodeID, target, req.Prefix)
+		defer done()
+		if req.Offsite = to; err == nil {
+			err = s.hub.RequestOK(ctx, *t.dep.NodeID, protocol.RequestShipWAL, req, nil, &res)
+		}
+		if err != nil {
 			s.log.Warn("shipping the previous cluster's WAL failed", "service", t.sv.Name, "err", err)
 		}
 	}

@@ -43,9 +43,8 @@ before the dashboard is opened.
 
 ## 4. Install
 
-Take the newest release from the [releases page](https://github.com/servera-build/servera/releases)
-(a release candidate such as `v0.1.0-rc.5` until the first final release), read its `install.sh`,
-and run it with that version:
+Take the newest release from the [releases page](https://github.com/servera-build/servera/releases),
+read its `install.sh`, and run it with that version:
 
 ```bash
 VERSION=vX.Y.Z   # the release you chose
